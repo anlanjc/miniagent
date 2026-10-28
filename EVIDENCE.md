@@ -84,5 +84,9 @@ cd miniagent
 - **复测**：30 条全量重跑 **30/30=100%**（基线 80%，组合层 42.9%→100%），6 条原失败任务
   两次独立运行均 PASS；探针证据：串扰容错在原失败任务上触发 8 次全部吸收，幻觉防御零误拦截。
 - **质量**：13 新回归测试，全量 **112 绿**（99 基线零破坏）；会话花费增量 est ¥0.73 ≤ ¥1。
-- **产物**：evals/real_batch_report.md 修复前后对比节、real_batch_results_prefix.json（基线留档）、
-  real_batch_probe6.json（探针明细）、docs/adr.md ADR-9。
+- **追加加固（MA-2 续）**：串扰率未降触发 ADR-9 备选②——react 消息镜像改为模型真实文本
+  （幻觉样本截断净化；fc 不变）：真模型 10 条（冒烟 3+组合层 7 全 PASS）**串扰 0 次**
+  （对照修复前组合层每条 ≥1 次）；m7 幻觉防御（写后校验）首次真实触发并成功恢复。
+  全量 **115 绿**；会话累计 est ¥0.89 ≤¥1。留档 real_batch_probe_mirror.json + ADR-9 补记。
+- **产物**：evals/real_batch_report.md 修复前后对比节+镜像加固节、real_batch_results_prefix.json
+  （基线留档）、real_batch_probe6.json / real_batch_probe_mirror.json（探针明细）、docs/adr.md ADR-9+补记。

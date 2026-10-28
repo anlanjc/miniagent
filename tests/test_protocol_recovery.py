@@ -7,7 +7,7 @@
 """
 import json
 
-from miniagent import Agent, AgentConfig, LLMResponse, MockLLM, ToolRegistry, tool
+from miniagent import Agent, AgentConfig, LLMResponse, MockLLM, ToolCallReq, ToolRegistry, tool
 from miniagent.core import (
     CLAIM_VERIFY_HINT,
     FC_RECOVERY_NOTE,
@@ -220,3 +220,51 @@ def test_unbacked_write_claims_unit():
     assert _unbacked_write_claims("已写入 bad.txt", events) == ["bad.txt"]
     assert _unbacked_write_claims("已写入 ghost.txt", events) == ["ghost.txt"]
     assert _unbacked_write_claims("纯文本答案 42", events) == []
+
+
+# ---------- ADR-9 补记：react 消息镜像改为模型真实文本 ----------
+
+def _assistant_contents(messages):
+    return [m.get("content") or "" for m in messages if m.get("role") == "assistant"]
+
+
+def test_react_mirrors_model_text_not_fc_json(registry):
+    # react 模式回灌模型真实文本（Thought/Action），不再合成 FC JSON assistant 消息
+    llm = MockLLM([
+        react_step("需要计算", "add", {"a": 1, "b": 2}),
+        react_final("3"),
+    ])
+    result = run(llm, registry)
+    assert result.final == "3"
+    assistants = _assistant_contents(llm.calls[1])
+    assert len(assistants) == 1
+    assert "Action: add" in assistants[0] and "Thought: 需要计算" in assistants[0]
+    assert not any('"tool_calls"' in c for c in assistants)
+
+
+def test_hallucination_mirror_sanitized(registry):
+    # 幻觉样本不回灌：镜像截断到自造 Observation 之前（无 fake Observation / 无 Final Answer）
+    llm = MockLLM([
+        LLMResponse(content=(
+            "Thought: 现在需要回显。\nAction: echo\nAction Input: {\"text\": \"hi\"}\n"
+            "Observation: 文件写入成功。\nFinal Answer: 已完成写入。")),
+        react_final("真实完成"),
+    ])
+    run(llm, registry)
+    assistants = _assistant_contents(llm.calls[1])
+    assert len(assistants) == 1
+    assert "Observation:" not in assistants[0]
+    assert "Final Answer" not in assistants[0]
+    assert "Action: echo" in assistants[0]
+
+
+def test_fc_mode_mirror_unchanged(registry):
+    # fc 模式保持合成 JSON 镜像（与原生 tool_calls 语义一致），零行为变化
+    llm = MockLLM([
+        LLMResponse(tool_calls=[ToolCallReq(name="add", arguments={"a": 1, "b": 2})]),
+        LLMResponse(content="3"),
+    ])
+    result = run(llm, registry, AgentConfig(mode="fc"))
+    assert result.final == "3"
+    assistants = _assistant_contents(llm.calls[1])
+    assert len(assistants) == 1 and '"tool_calls"' in assistants[0]

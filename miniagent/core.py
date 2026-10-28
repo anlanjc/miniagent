@@ -359,6 +359,7 @@ class Agent:
 
             # ---- 规范化本步模型输出：final 或 一组工具请求 ----
             recovery_note: str | None = None
+            mirror_text: str | None = None
             if cfg.mode == "fc":
                 if resp.tool_calls:
                     final, reqs, ok = None, resp.tool_calls, True
@@ -369,6 +370,7 @@ class Agent:
                 self._emit(events, "thought", text, step, messages)
                 final, single_req = _parse_react(text)
                 reqs: list[ToolCallReq] = []
+                mirror_text = text
                 if final is not None:
                     # 幻觉 Observation 防御（第一层）：模型在回复里自行生成 Observation，
                     # 且其后夹带一个被 "Final Answer:" 截断吞掉的 Action——真实执行它，
@@ -377,6 +379,9 @@ class Agent:
                         reqs = self._hallucinated_obs_guard(text, events, step, messages)
                         if reqs:
                             final, recovery_note = None, HALLUC_OBS_NOTE
+                            # 幻觉文本不回灌历史：镜像截断到自造 Observation 之前，
+                            # 只保留干净的 Thought/Action 区段
+                            mirror_text = text[:text.find("Observation:")].rstrip()
                 if not reqs and single_req is not None:
                     reqs = [single_req]
                 if not reqs and final is None:
@@ -447,17 +452,28 @@ class Agent:
                 outcomes = asyncio.run(
                     execute_tools_async(batch, self._invoke_tool, cfg.parallel_tools)
                 )
+                if cfg.mode == "react":
+                    # react 消息镜像（ADR-9 补记）：回灌模型的真实文本而非合成的 FC JSON——
+                    # 消息史不再"教"模型 FC 格式（串扰的深层根因）
+                    messages.append({"role": "assistant", "content": mirror_text})
                 for req, oc in zip(batch, outcomes):
                     self._emit(events, oc.event_type, oc.observation, step, messages)
-                    messages.append({
-                        "role": "assistant",
-                        "content": json.dumps(
-                            {"tool_calls": [{"name": r.name, "arguments": r.arguments}
-                                            for r in batch]},
-                            ensure_ascii=False),
-                    })
+                    if cfg.mode != "react":
+                        messages.append({
+                            "role": "assistant",
+                            "content": json.dumps(
+                                {"tool_calls": [{"name": r.name, "arguments": r.arguments}
+                                                for r in batch]},
+                                ensure_ascii=False),
+                        })
                     messages.append({"role": "user",
                                      "content": f"Observation: {oc.observation}{recovery_note or ''}"})
+            elif cfg.mode == "react":
+                messages.append({"role": "assistant", "content": mirror_text})
+                for req in batch:
+                    observation = self._execute_tool(req, step, events, messages)
+                    messages.append({"role": "user",
+                                     "content": f"Observation: {observation}{recovery_note or ''}"})
             else:
                 assistant_calls = []
                 for req in batch:
