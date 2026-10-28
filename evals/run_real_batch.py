@@ -393,9 +393,10 @@ def run_tasks(ids: list[str], llm_kwargs: dict, note: str) -> list[dict]:
         res["task"] = task
         res["passed"] = passed
         res["note"] = note2
-        # 事件只保留失败任务的完整轨迹（成功任务事件无分析价值，省体积）
+        # 事件只保留失败任务的完整轨迹（成功任务事件无分析价值，省体积）；
+        # recovery 事件例外——协议恢复是修复机制的证据，通过任务也保留
         if passed:
-            res["events"] = []
+            res["events"] = [e for e in res["events"] if e["type"] == "recovery"]
         rows.append(res)
         tin, tout = result.tokens_in, result.tokens_out
         print(f"  [{task['id']}] {'PASS' if passed else 'FAIL'} "
