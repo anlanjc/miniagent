@@ -14,6 +14,7 @@ import re
 import time
 import uuid
 from dataclasses import dataclass, field
+from itertools import islice
 from typing import Callable
 
 from .context import ContextConfig, compress_messages
@@ -33,7 +34,9 @@ Action Input: <JSON 对象，如 {"q": "身高"}>
 Thought: <总结推理>
 Final Answer: <最终答案>
 
-规则：Action Input 必须是合法 JSON；一次只调一个工具；不要编造观察结果。"""
+规则：Action Input 必须是合法 JSON；一次只调一个工具；Observation 只由系统在真实
+执行工具后提供——绝不自己生成 Observation，也绝不在未调用工具的情况下声称已完成
+写入等操作。"""
 
 FC_SYSTEM = "你是通过工具解决问题的 Agent。需要外部信息或计算时调用工具；完成后直接给出最终回答。"
 
@@ -46,11 +49,38 @@ PARSE_RETRY_HINT = (
     "请严格按格式重新回复。"
 )
 
+# 协议恢复提示（回注 Observation 时附带，一次性纠正模型的协议漂移）
+FC_RECOVERY_NOTE = (
+    "\n[系统] 你上一条回复输出了 function calling JSON（tool_calls）。本任务使用 "
+    "Thought/Action 文本协议，系统已兼容解析并真实执行；请继续用文本协议回复，"
+    "不要再直接输出 JSON。"
+)
+
+HALLUC_OBS_NOTE = (
+    "\n[系统] 检测到你在回复中自行生成了 Observation——Observation 只能由系统在真实执行"
+    "工具后提供。系统已真实执行你的 Action，以上是真实结果，请基于它继续，"
+    "不要再编造观察结果。"
+)
+
+CLAIM_VERIFY_HINT = (
+    "写后校验未通过：你的最终回答声称已写入 {paths}，但本任务的事件流中没有对应的成功"
+    "工具调用记录。Observation 不能由模型自行生成。请真正调用写文件工具完成写入，"
+    "或如实修改最终回答。"
+)
+
+# 幻觉写入防御（第二层）：final 声称写入的文件必须能在事件流中找到成功工具调用凭证
+CLAIM_WRITE_RE = re.compile(
+    r"(?:已写入|写入|保存到|保存至|写进)(?:到|至)?\s*(?:文件)?\s*[「“\"']?"
+    r"([\w./\\-]+\.(?:txt|md|json|jsonl|csv|log|html|xml|ya?ml))"
+)
+CLAIM_VERIFY_MAX_RETRIES = 2
+FC_JSON_MAX_CALLS = 10  # 单条串扰 JSON 解析出的工具请求数上限（防幻觉批调用）
+
 
 @dataclass
 class AgentEvent:
     """循环的每一步动作都变成事件：SSE 流式与 trace 的统一货币。"""
-    type: str          # thought / tool_call / observation / compression / final / error
+    type: str          # thought / tool_call / observation / compression / final / error / recovery
     payload: str
     step: int
     ts: float = field(default_factory=time.time)
@@ -87,23 +117,91 @@ _REACT_ACTION = re.compile(
 )
 
 
+def _action_from_match(m: re.Match) -> ToolCallReq | None:
+    """正则匹配 → 工具请求（参数必须是合法 JSON dict，否则 None）。"""
+    try:
+        args = json.loads(m.group("input"))
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(args, dict):
+        return None
+    return ToolCallReq(name=m.group("name"), arguments=args)
+
+
+def _extract_fc_json_calls(text: str) -> list[ToolCallReq] | None:
+    """协议串扰容错：react 输出里混入原生 function calling JSON 时直接解析为工具请求。
+
+    背景（2026-10-29 真模型评测，5/30 失败）：react 模式的消息史里 assistant 侧被镜像成
+    {"tool_calls": ...}，模型步数一多会反过来以 FC JSON 回复——参数全对，旧机制只会
+    报"格式不合法"并重试，模型固执重发同一 JSON 直到熔断。改为检测到 tool_calls
+    JSON 直接解析执行：扫描文本左起最多 20 个 '{'，raw_decode 取平衡 JSON 中第一个
+    带 tool_calls 键的 dict；兼容 OpenAI 形态（function.name / arguments 为 JSON 字符串）。
+    返回 None 表示不是 FC 串扰，走原有格式重试路径。
+    """
+    if '"tool_calls"' not in text:
+        return None
+    decoder = json.JSONDecoder()
+    for start in islice((i for i, ch in enumerate(text) if ch == "{"), 20):
+        try:
+            obj, _ = decoder.raw_decode(text[start:])
+        except json.JSONDecodeError:
+            continue
+        if not (isinstance(obj, dict) and isinstance(obj.get("tool_calls"), list)):
+            continue
+        reqs: list[ToolCallReq] = []
+        for item in obj["tool_calls"][:FC_JSON_MAX_CALLS]:
+            if not isinstance(item, dict):
+                continue
+            fn = item["function"] if isinstance(item.get("function"), dict) else item
+            name, raw_args = fn.get("name"), fn.get("arguments")
+            if isinstance(raw_args, str):
+                try:
+                    raw_args = json.loads(raw_args)
+                except json.JSONDecodeError:
+                    raw_args = None
+            if isinstance(name, str) and name and isinstance(raw_args, dict):
+                reqs.append(ToolCallReq(name=name, arguments=raw_args))
+        return reqs or None
+    return None
+
+
 def _parse_react(text: str) -> tuple[str | None, ToolCallReq | None]:
     """解析 react 文本协议。返回 (final_answer 或 None, tool_call 或 None)。
 
-    都为 None 表示格式不合法，由调用方回灌纠错提示。
+    都为 None 表示格式不合法，由调用方回灌纠错提示（或先走串扰/幻觉防御）。
     """
     if "Final Answer:" in text:
         return text.split("Final Answer:", 1)[1].strip(), None
     m = _REACT_ACTION.search(text)
     if m:
-        try:
-            args = json.loads(m.group("input"))
-        except json.JSONDecodeError:
-            return None, None
-        if not isinstance(args, dict):
-            return None, None
-        return None, ToolCallReq(name=m.group("name"), arguments=args)
+        req = _action_from_match(m)
+        if req is not None:
+            return None, req
     return None, None
+
+
+def _unbacked_write_claims(final: str, events: list[AgentEvent]) -> list[str]:
+    """幻觉写入防御（第二层）：final 声称写入的文件，必须能在本 run 的事件流里找到
+    一次成功的工具调用（tool_call 参数中出现该文件名）作为凭证。
+
+    成功 = 紧随其后的观察事件是 observation 且不是工具错误/权限拒绝。
+    返回无凭证的文件名列表（空列表 = 全部有凭证或无写入声明）。
+    """
+    backed: list[str] = []
+    for i, ev in enumerate(events):
+        if ev.type != "tool_call":
+            continue
+        for nxt in events[i + 1:]:
+            if nxt.type in ("observation", "permission_denied"):
+                if (nxt.type == "observation"
+                        and not nxt.payload.startswith(("[工具错误]", "[权限拒绝]"))):
+                    backed.append(ev.payload)
+                break
+    unbacked: list[str] = []
+    for path in dict.fromkeys(CLAIM_WRITE_RE.findall(final)):
+        if not any(path in p for p in backed):
+            unbacked.append(path)
+    return unbacked
 
 
 class Agent:
@@ -172,6 +270,26 @@ class Agent:
         self._emit(events, etype, observation, step, messages)
         return observation
 
+    def _hallucinated_obs_guard(self, text: str, events: list[AgentEvent],
+                                step: int, messages: list[dict]) -> list[ToolCallReq]:
+        """幻觉 Observation 防御（第一层）：模型回复里自行生成 Observation 且其后夹带
+        未执行的 Action——真实执行该 Action 并回注结果，不接受被污染的 Final Answer。
+
+        触发条件收紧为 Observation 出现在 Action 块之后（Thought 里叙述式引用上一步
+        观察不触发）；Action 不可解析时不拦截（交给写后校验层或格式重试）。
+        """
+        act = _REACT_ACTION.search(text)
+        if act is None or text.find("Observation:") <= act.end():
+            return []
+        req = _action_from_match(act)
+        if req is None:
+            return []
+        self._emit(events, "recovery",
+                   f"幻觉 Observation 防御：模型自行生成 Observation 且夹带未执行的 "
+                   f"Action（{req.name}），已真实执行并回注真实结果，不接受被污染的 final",
+                   step, messages)
+        return [req]
+
     # ------------------------------------------------------------------ #
 
     def run(self, task: str, run_id: str | None = None) -> AgentResult:
@@ -201,6 +319,7 @@ class Agent:
         stop_reason = "completed"
         final: str | None = None
         parse_retries = 0
+        claim_retries = 0
 
         while True:
             # token 预算熔断：预算耗尽且尚未拿到 Final Answer 时，不再发起新的 LLM 调用
@@ -239,6 +358,7 @@ class Agent:
             tokens_out += resp.tokens_out
 
             # ---- 规范化本步模型输出：final 或 一组工具请求 ----
+            recovery_note: str | None = None
             if cfg.mode == "fc":
                 if resp.tool_calls:
                     final, reqs, ok = None, resp.tool_calls, True
@@ -248,7 +368,28 @@ class Agent:
                 text = resp.content or ""
                 self._emit(events, "thought", text, step, messages)
                 final, single_req = _parse_react(text)
-                reqs, ok = ([single_req] if single_req else []), (final is not None or single_req is not None)
+                reqs: list[ToolCallReq] = []
+                if final is not None:
+                    # 幻觉 Observation 防御（第一层）：模型在回复里自行生成 Observation，
+                    # 且其后夹带一个被 "Final Answer:" 截断吞掉的 Action——真实执行它，
+                    # 不接受被污染的 final（真模型评测 m4 的失败模式）
+                    if "Observation:" in text:
+                        reqs = self._hallucinated_obs_guard(text, events, step, messages)
+                        if reqs:
+                            final, recovery_note = None, HALLUC_OBS_NOTE
+                if not reqs and single_req is not None:
+                    reqs = [single_req]
+                if not reqs and final is None:
+                    # 协议串扰容错：FC JSON 直接解析执行，而不是报错重试（评测 c4/c7/m3/m5/m6）
+                    fc_calls = _extract_fc_json_calls(text)
+                    if fc_calls:
+                        reqs = fc_calls
+                        recovery_note = FC_RECOVERY_NOTE
+                        self._emit(events, "recovery",
+                                   f"协议串扰容错：react 输出为 function calling JSON，"
+                                   f"已直接解析为 {len(fc_calls)} 个工具调用执行",
+                                   step, messages)
+                ok = final is not None or bool(reqs)
 
             if not ok:  # react 模式格式不合法 → 回灌纠错，最多 2 次
                 parse_retries += 1
@@ -261,6 +402,24 @@ class Agent:
             parse_retries = 0
 
             if final is not None:
+                # 幻觉写入防御（第二层）：final 声称写入的文件要有事件流凭证，
+                # 无凭证先拦截回灌（重试超限则如实放行，交由结果文件判分）
+                unbacked = _unbacked_write_claims(final, events)
+                if unbacked and claim_retries < CLAIM_VERIFY_MAX_RETRIES:
+                    claim_retries += 1
+                    self._emit(events, "recovery",
+                               f"写后校验拦截：final 声称已写入 {unbacked}，"
+                               "但事件流中无对应的成功工具调用，回灌纠错",
+                               step, messages)
+                    messages.append({"role": "assistant", "content": final})
+                    messages.append({"role": "user",
+                                     "content": CLAIM_VERIFY_HINT.format(paths="、".join(unbacked))})
+                    final = None
+                    continue
+                if unbacked:
+                    self._emit(events, "error",
+                               f"写后校验重试超限仍未通过（声称写入 {unbacked}），"
+                               "按原样接受 final，交由结果文件判分", step, messages)
                 self._emit(events, "final", final, step, messages)
                 break
 
@@ -297,7 +456,8 @@ class Agent:
                                             for r in batch]},
                             ensure_ascii=False),
                     })
-                    messages.append({"role": "user", "content": f"Observation: {oc.observation}"})
+                    messages.append({"role": "user",
+                                     "content": f"Observation: {oc.observation}{recovery_note or ''}"})
             else:
                 assistant_calls = []
                 for req in batch:
@@ -307,7 +467,8 @@ class Agent:
                         "role": "assistant",
                         "content": json.dumps({"tool_calls": assistant_calls}, ensure_ascii=False),
                     })
-                    messages.append({"role": "user", "content": f"Observation: {observation}"})
+                    messages.append({"role": "user",
+                                     "content": f"Observation: {observation}{recovery_note or ''}"})
 
             step += 1
             if self.checkpoint:

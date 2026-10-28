@@ -383,10 +383,12 @@ def run_tasks(ids: list[str], llm_kwargs: dict, note: str) -> list[dict]:
 
         events = [dict(type=e.type, payload=e.payload[:400], step=e.step) for e in result.events]
         tool_calls = [e.payload.split(" ", 1)[0] for e in result.events if e.type == "tool_call"]
+        recovery_count = sum(1 for e in result.events if e.type == "recovery")
         res = dict(layer=task["layer"], stopped_reason=result.stopped_reason, final=result.final,
                    steps=result.steps, tokens_in=result.tokens_in,
                    tokens_out=result.tokens_out, latency=round(latency, 2),
-                   llm_calls=llm.calls, tool_calls=tool_calls, events=events)
+                   llm_calls=llm.calls, tool_calls=tool_calls,
+                   recovery_count=recovery_count, events=events)
         passed, note2 = check_task(task, res, workdir)
         res["task"] = task
         res["passed"] = passed
@@ -452,6 +454,7 @@ def write_report(rows: list[dict], aborted: str | None, mode: str) -> None:
           f"| tokens 总量 P50 / P95 / max | {pctl(tot,50):.0f} / {pctl(tot,95):.0f} / {max(tot)} |",
           f"| 检索工具真实使用率 | {sum(1 for r in rows if 'search' in r['tool_calls'])}/{n} |",
           f"| 写文件工具使用率 | {sum(1 for r in rows if 'write_file' in r['tool_calls'])}/{n} |",
+          f"| 协议恢复触发次数（串扰容错/幻觉防御/写后校验） | {sum(r.get('recovery_count', 0) for r in rows)} |",
           "", "## 分层正确率", "",
           "| 层 | 任务数 | 通过 | pass@1 |", "|---|---|---|---|"]
     for layer, rs in layers.items():

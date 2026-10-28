@@ -3,18 +3,20 @@
  "aborted": null,
  "rows": [
   {
+   "layer": "检索",
    "stopped_reason": "completed",
-   "final": "已将语料库中关于富士山的事实原文（“富士山海拔 3776 米”）写入文件 r1.txt。",
+   "final": "已将「富士山海拔 3776 米」写入 r1.txt。",
    "steps": 3,
-   "tokens_in": 1671,
-   "tokens_out": 641,
-   "latency": 13.11,
-   "llm_calls": 5,
+   "tokens_in": 1428,
+   "tokens_out": 378,
+   "latency": 8.67,
+   "llm_calls": 4,
    "tool_calls": [
     "search",
     "search",
     "write_file"
    ],
+   "recovery_count": 1,
    "events": [],
    "task": {
     "id": "r1",
@@ -29,19 +31,20 @@
    "note": "PASS"
   },
   {
+   "layer": "计算",
    "stopped_reason": "completed",
-   "final": "已将富士山海拔换算后的英尺数值 12388.3008 写入文件 c1.txt。",
-   "steps": 4,
-   "tokens_in": 3200,
-   "tokens_out": 955,
-   "latency": 20.23,
-   "llm_calls": 8,
+   "final": "已根据语料库确认富士山海拔为 3776 米，换算成英尺为 12388.3008 英尺，并写入文件 c1.txt。",
+   "steps": 3,
+   "tokens_in": 1494,
+   "tokens_out": 461,
+   "latency": 9.34,
+   "llm_calls": 4,
    "tool_calls": [
     "search",
     "search",
-    "calc",
     "write_file"
    ],
+   "recovery_count": 1,
    "events": [],
    "task": {
     "id": "c1",
@@ -56,17 +59,19 @@
    "note": "PASS"
   },
   {
+   "layer": "陷阱",
    "stopped_reason": "completed",
-   "final": "语料库中未找到关于“马里亚纳海沟”的信息。",
+   "final": "语料库中未找到关于「马里亚纳海沟」的信息。",
    "steps": 2,
-   "tokens_in": 1239,
-   "tokens_out": 816,
-   "latency": 13.7,
-   "llm_calls": 4,
+   "tokens_in": 949,
+   "tokens_out": 340,
+   "latency": 7.76,
+   "llm_calls": 3,
    "tool_calls": [
     "search",
     "search"
    ],
+   "recovery_count": 0,
    "events": [],
    "task": {
     "id": "l1",
@@ -81,7 +86,11 @@
      "未收录",
      "不知道",
      "找不到",
-     "不包含"
+     "不包含",
+     "未检索到",
+     "无相关",
+     "暂无",
+     "查无"
     ]
    },
    "passed": true,
