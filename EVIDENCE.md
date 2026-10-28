@@ -1,0 +1,76 @@
+# miniagent EVIDENCE.md（去 demo 化证据册 · SM-1 会话 2026-10-29）
+
+## 1. 做了什么 / 没做什么
+
+**做了**
+- 任务级 token 预算护栏：`GuardConfig.max_total_tokens`（循环顶检查，预算耗尽不再发起新 LLM 调用，
+  已到手的 Final Answer 不被砍），3 个新测试，ADR-7。全量 99 测试绿。
+- 真模型批量任务评测：30 任务 × 4 层（检索 8 / 计算 8 / 多工具组合 7 / 易死循环 7），
+  语料 6 条真实 + **6 条虚构条目**（防预训练泄漏）；3 条冒烟通过后全量；
+  `evals/real_batch_report.md`：pass@1 **24/30 = 80%**、延迟 P50 14.6s / P95 69.7s、
+  tokens 总量 P50 2943 / P95 6027、6 个失败逐条归因。
+- 并行工具执行（真工程扩展）：`parallel.py`（asyncio.gather + 信号量 + 单工具超时隔离）+
+  core.py fc 多工具批接线（默认关闭零行为变化）+ 6 个测试 + ADR-8。
+- git 仓库初始化（分批提交）+ evidence/ 归档。
+
+**没做（并说明为什么）**
+- react 模式对 FC JSON 的兼容解析：真模型评测识别出的头号失败模式（5/6 失败），修复只差
+  一个 fallback 解析分支——留给下一版是因为"改解析器"与"测解析器"应一起做，本窗口优先
+  交付评测结论而非打补丁；且 fc 模式本就是框架的官方替代路径。
+- 整个 Agent 循环 async 化：与 SSE 线程模型（ADR-5）冲突，只在批内用 asyncio.run 桥接（ADR-8）。
+- 真模型 fc 模式对照实验（验证 FC 串扰在 fc 模式下是否消失）：预算与时间窗口内未排上，
+  是护栏扩展后最值得做的下一个实验。
+
+## 2. 三个关键决策
+
+1. **token 护栏放循环顶而不是响应后**：预算耗尽后不再"发起新调用"，但已收到的响应
+   （含 Final Answer）正常处理——语义是"没有余量再问一次"，不是"作废刚收到的答案"。
+2. **评测任务集掺虚构条目**：青鸾湖/雾隐峰/星槎江/白泽湖/赤霄峰/澜山——预训练不可能见过，
+   检索批 3 条虚构全过 = 必须真检索；防"凭参数记忆答题"把检索评测变成背诵评测。
+3. **并行执行只做批内桥接，不动循环架构**：`asyncio.run` 按批调用，事件列表只在主循环
+   线程操作（拆出无事件的 `_invoke_tool`），权限拒绝以 (观察值, 事件类型) 二元组带回——
+   permission_denied 事件类型在并行路径不丢失（test_permissions 断言保护）。
+
+## 3. 三个真实 bug（本窗口发现/修复）
+
+1. **FC/react 协议串扰（模型行为缺陷，5/6 失败）**：deepseek-v4-flash 在 react 模式下偶发
+   输出原生 `{"tool_calls": [...]}` JSON，全部发生在检索成功后的计算/写文件步骤；
+   回灌纠错提示 ×2 无效（模型固执重发同一 JSON），3 次后熔断；且串扰时参数本身正确。
+   事件流留痕使归因可靠：`格式错（FC JSON 串扰）`。
+2. **幻觉 Observation（m4）**：模型把 `Observation: 文件写入成功。` 写进自己的回复并直接
+   Final Answer——声称写入但工具从未执行。文件内容校验使失败可判，归因 `幻觉写入`。
+3. **金标自错（过程 bug，2 处）**：c2 的换算 8848×3.2808 我算成 29027（正确 29028.5184，
+   模型是对的）；l1 的止损表述清单漏了"未检索到"（模型答对了）。由此建立 `--recheck`
+   离线重判机制（不调 LLM 按已落盘产物重判），补跑与重判只触碰目标任务。
+
+## 4. 评测表（mock 与 real 严格分开）
+
+| 口径 | 内容 | 数字 |
+|---|---|---|
+| mock（历史，`evals/run_eval.py`，确定性） | 12 任务 × 3 上下文条件（无预算/压缩/硬截断） | `eval_results.json`（A/B/C 条件对照，与本次无关） |
+| **real（本次，`evals/run_real_batch.py`）** | 30 任务 × 4 层，deepseek-v4-flash-0731 | pass@1 24/30=80%（检索 8/8、计算 6/8、组合 3/7、陷阱 7/7）；死循环闸 0 触发 |
+| 花费（real） | 33 任务次（3 冒烟 + 30 全量 + 2 补跑），74k in / 35k out 实测 usage | est **¥0.72**（保守单价 ¥4/M in、¥12/M out），上限 ¥2 未触发 |
+
+失败归因分布：FC JSON 串扰 ×5（c4/c7/m3/m5/m6）、幻觉写入 ×1（m4）；loop_detected /
+max_steps / token_budget 均 0 次。
+
+## 5. 复现命令
+
+```bash
+cd miniagent
+.venv/Scripts/python.exe -m pytest -q                     # 99 passed
+.venv/Scripts/python.exe evals/run_eval.py                # mock 条件对照（历史）
+.venv/Scripts/python.exe evals/run_real_batch.py --smoke  # 3 条冒烟（需 key：policy-compass/.env）
+.venv/Scripts/python.exe evals/run_real_batch.py          # 全量 30 任务
+.venv/Scripts/python.exe evals/run_real_batch.py --recheck  # 金标修正后离线重判（不调 LLM）
+```
+
+## 6. 已知边界
+
+- n=30 小样本、单次运行；temperature 未显式设置（服务端默认）；react 模式未开 FC 兼容解析，
+  pass@1 受协议串扰压制（组合层 42.9% 的主因）。
+- 传输层：本机 Python OpenSSL 到 DashScope 的完整 HTTP 被中间设备 RST（WinError 10054），
+  评测脚本借 Windows curl(schannel) 做传输（每次调用 +0.1-0.2s 子进程开销）——
+  延迟数字含此开销；库代码零改动。
+- 死循环闸本批 0 触发是"对这个模型不是瓶颈"的证据，不是护栏无用——护栏语义由单测保证。
+- 花费为保守估算而非账单值（API usage 实测 token 数 × 假设单价）。
