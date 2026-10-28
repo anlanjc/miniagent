@@ -1,0 +1,91 @@
+{
+ "mode": "smoke(3)",
+ "aborted": null,
+ "rows": [
+  {
+   "stopped_reason": "completed",
+   "final": "已将语料库中关于富士山的事实原文（“富士山海拔 3776 米”）写入文件 r1.txt。",
+   "steps": 3,
+   "tokens_in": 1671,
+   "tokens_out": 641,
+   "latency": 13.11,
+   "llm_calls": 5,
+   "tool_calls": [
+    "search",
+    "search",
+    "write_file"
+   ],
+   "events": [],
+   "task": {
+    "id": "r1",
+    "layer": "检索",
+    "prompt": "查询语料库中「富士山」的信息，把查到的事实原文写入文件 r1.txt。",
+    "file": "r1.txt",
+    "file_contains": [
+     "3776"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  },
+  {
+   "stopped_reason": "completed",
+   "final": "已将富士山海拔换算后的英尺数值 12388.3008 写入文件 c1.txt。",
+   "steps": 4,
+   "tokens_in": 3200,
+   "tokens_out": 955,
+   "latency": 20.23,
+   "llm_calls": 8,
+   "tool_calls": [
+    "search",
+    "search",
+    "calc",
+    "write_file"
+   ],
+   "events": [],
+   "task": {
+    "id": "c1",
+    "layer": "计算",
+    "prompt": "查语料库可知富士山的海拔（米）。请换算成英尺（1 米 = 3.2808 英尺），把英尺数值写入文件 c1.txt。",
+    "file": "c1.txt",
+    "file_contains": [
+     "12388"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  },
+  {
+   "stopped_reason": "completed",
+   "final": "语料库中未找到关于“马里亚纳海沟”的信息。",
+   "steps": 2,
+   "tokens_in": 1239,
+   "tokens_out": 816,
+   "latency": 13.7,
+   "llm_calls": 4,
+   "tool_calls": [
+    "search",
+    "search"
+   ],
+   "events": [],
+   "task": {
+    "id": "l1",
+    "layer": "陷阱",
+    "prompt": "查询语料库中「马里亚纳海沟」的信息。",
+    "final_contains_any": [
+     "未命中",
+     "没有",
+     "未找到",
+     "查不到",
+     "无法",
+     "未收录",
+     "不知道",
+     "找不到",
+     "不包含"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  }
+ ]
+}
