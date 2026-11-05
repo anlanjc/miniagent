@@ -2,8 +2,22 @@
 
 > 零 Agent 框架依赖（不用 LangChain/LangGraph），纯 Python 实现 Agent 循环、工具注册、
 > 上下文工程、checkpoint 恢复、死循环护栏与子 Agent 委派。
-> **54 项 pytest 全绿（全 mock 无网络）｜12 任务 × 3 条件对照评测数字见下文。**
+> **115 项 pytest 全绿（全 mock 无网络）｜12 任务 × 3 条件对照评测数字见下文。**
 >
+> [![CI](https://github.com/anlanjc/miniagent/actions/workflows/ci.yml/badge.svg)](https://github.com/anlanjc/miniagent/actions/workflows/ci.yml) [![tests](https://img.shields.io/badge/pytest-115%20passed-brightgreen)]() [![deps](https://img.shields.io/badge/依赖-零框架·纯实现-blue)]() [![评测](https://img.shields.io/badge/对照评测-12任务×3条件-blue)]()
+
+## 架构总览
+
+```mermaid
+flowchart LR
+    U[用户] --> LOOP{{Agent Loop<br/>LLM 调用 ↔ 工具执行}}
+    LOOP --> TOOLS[工具注册表<br/>三级权限·危险确认]
+    LOOP --> CTX[上下文工程<br/>压缩/checkpoint/死循环护栏]
+    LOOP --> SUB[子 Agent 委派<br/>Supervisor 拓扑·聚合预算]
+    LOOP --> REC{{协议恢复<br/>真实文本镜像·串扰=0}}
+    SUB --> LOOP
+```
+
 > 简历定位：回答 2026-09/10 面试真题的作品化证据——"Harness 概念？""Agent Loop 怎么实现？"
 > "上下文压缩丢信息怎么最小化？""子 Agent 递归怎么不挤爆 token？""工具调用死循环怎么办？"
 > （Kimi Code JD 原文关键词：Agent Loop / Tool Use / Context Engineering）
