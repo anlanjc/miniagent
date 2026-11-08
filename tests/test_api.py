@@ -45,10 +45,10 @@ def test_get_run_returns_recorded_events():
     assert detail["tokens_in"] > 0
 
 
-def test_get_unknown_run_empty():
+def test_get_unknown_run_404_contract():
+    """评审 2.0 MA-10：未知 run 返回 404（旧契约恒 200+events:[] 不可证伪，已废）。"""
     client, _ = make_client([])
-    detail = client.get("/runs/unknown").json()
-    assert detail["events"] == []
+    assert client.get("/runs/unknown").status_code == 404
 
 
 def test_index_page_served():
@@ -173,3 +173,142 @@ def test_run_records_ttl_expiry():
     store.put("x", "completed", [], {})
     time.sleep(0.08)
     assert store.get("x") is None, "TTL 过期条目未被清除"
+
+
+# ---------- 评审 2.0 MA-10：错误与断连运行的记录不丢 + GET /runs 契约 ----------
+
+def _read_run_id_from_stream(resp) -> str:
+    """从 SSE 流里解析 event: run 帧的 run_id（读到即返回，流保持打开）。"""
+    import json as _json
+
+    buf = ""
+    for chunk in resp.iter_raw():
+        buf += chunk.decode("utf-8", errors="replace")
+        if "event: run" in buf and "data: " in buf:
+            data_part = buf.split("event: run", 1)[1].split("data: ", 1)[1]
+            return _json.loads(data_part.split("\n", 1)[0])["run_id"]
+    raise AssertionError("未收到 run 帧")
+
+
+def _poll_run(client, run_id, seconds=6.0):
+    import time as _time
+
+    deadline = _time.time() + seconds
+    last = None
+    while _time.time() < deadline:
+        last = client.get(f"/runs/{run_id}")
+        if last.status_code == 200:
+            body = last.json()
+            if body.get("status") in ("completed", "error"):
+                return body
+        _time.sleep(0.05)
+    return last.json() if last is not None else {}
+
+
+def test_disconnected_run_still_recorded():
+    """断连后运行照常完成：记录必须由 worker 落册（修复前只由 gen 消费时落册）。
+
+    时序确定性：等到观察帧已推送（worker 已阻塞在最后一次 LLM 调用内）再断开——
+    在飞调用自然完成，无下一次调用，取消标志不再改变结果，status 恒为 completed。
+    """
+    import json as _json
+    import threading
+
+    gate = threading.Event()
+
+    class GatedLLM(MockLLM):
+        def complete(self, messages, tools=None):
+            gate.wait(timeout=5)
+            return super().complete(messages, tools)
+
+    @tool
+    def add(a: int, b: int) -> str:
+        """两数相加"""
+        return str(a + b)
+
+    llm = GatedLLM([react_step("算", "add", {"a": 1, "b": 2}), react_final("3")])
+    app = create_app(llm, ToolRegistry([add]), AgentConfig(mode="react"))
+    c1, c2 = TestClient(app), TestClient(app)
+
+    run_id = None
+    with c1.stream("POST", "/agent/run", json={"task": "1+2"}) as resp:
+        buf = ""
+        for chunk in resp.iter_raw():
+            buf += chunk.decode("utf-8", errors="replace")
+            if run_id is None and "event: run" in buf and "data: " in buf:
+                data_part = buf.split("event: run", 1)[1].split("data: ", 1)[1]
+                run_id = _json.loads(data_part.split("\n", 1)[0])["run_id"]
+            if run_id is not None and '"observation"' in buf:
+                break   # worker 已进入最后一次（被门控的）LLM 调用，此刻断开
+    assert run_id, "未收到 run 帧"
+    gate.set()   # 在飞调用完成 → final 送达 → worker 落册 completed
+    body = _poll_run(c2, run_id)
+    assert body.get("status") == "completed", f"断连运行记录丢失: {body}"
+    assert [e["type"] for e in body["events"]] == ["thought", "tool_call", "observation",
+                                                   "thought", "final"]
+    assert body["tokens_in"] > 0
+
+
+def test_crashed_run_recorded_even_when_disconnected():
+    """worker 崩溃（非 LLMError 异常）且客户端已断开：错误记录仍须落册留事件。"""
+    import threading
+
+    class BoomSecondLLM(MockLLM):
+        def complete(self, messages, tools=None):
+            if len(self._script) == 1:      # 第二次调用时炸（非 LLMError）
+                raise RuntimeError("模拟循环外的意外异常")
+            return super().complete(messages, tools)
+
+    @tool
+    def add(a: int, b: int) -> str:
+        """两数相加"""
+        return str(a + b)
+
+    llm = BoomSecondLLM([react_step("算", "add", {"a": 1, "b": 2}), react_final("3")])
+    app = create_app(llm, ToolRegistry([add]), AgentConfig(mode="react"))
+    c1, c2 = TestClient(app), TestClient(app)
+
+    with c1.stream("POST", "/agent/run", json={"task": "1+2"}) as resp:
+        run_id = _read_run_id_from_stream(resp)
+    body = _poll_run(c2, run_id)
+    assert body.get("status") == "error", f"崩溃运行记录丢失: {body}"
+    assert body["events"], "错误运行的事件账目为空"
+    assert any(e["type"] == "observation" for e in body["events"])
+
+
+def test_get_unknown_run_404():
+    """GET /runs/{id} 对不存在/过期的 id 返回 404（修复前恒 200+events:[]，契约不可证伪）。"""
+    app = create_app(MockLLM([]), ToolRegistry([]), AgentConfig(mode="react"))
+    client = TestClient(app)
+    resp = client.get("/runs/no-such-run")
+    assert resp.status_code == 404, f"未知 run 应 404: {resp.status_code} {resp.text}"
+
+
+def test_run_record_placeholder_running():
+    """运行开始即占位 status=running：GET /runs/{id} 在运行中即可读到状态。"""
+    import threading
+
+    gate = threading.Event()
+
+    class GatedLLM(MockLLM):
+        def complete(self, messages, tools=None):
+            gate.wait(timeout=5)
+            return super().complete(messages, tools)
+
+    @tool
+    def add(a: int, b: int) -> str:
+        """两数相加"""
+        return str(a + b)
+
+    llm = GatedLLM([react_step("算", "add", {"a": 1, "b": 1}), react_final("2")])
+    app = create_app(llm, ToolRegistry([add]), AgentConfig(mode="react"))
+    c1, c2 = TestClient(app), TestClient(app)
+
+    with c1.stream("POST", "/agent/run", json={"task": "占位"}) as resp:
+        run_id = _read_run_id_from_stream(resp)
+        detail = c2.get(f"/runs/{run_id}").json()
+        assert detail.get("status") == "running", f"运行中应占位 running: {detail}"
+        assert detail["events"] == []
+        gate.set()
+    body = _poll_run(c2, run_id)
+    assert body.get("status") == "completed"

@@ -3,7 +3,9 @@
 POST /agent/run  → SSE 逐事件推送（真流式：Agent 在后台线程跑，tracer 把事件经
                    loop.call_soon_threadsafe 推入 asyncio.Queue，**async 生成器**
                    边收边推——首事件在 Agent 结束前即可到达客户端）。
-GET  /runs/{id}  → 该次运行的完整事件与 token 账目。
+GET  /runs/{id}  → 该次运行的完整事件与 token 账目（含 status: running/completed/
+                   error；不存在或已过期的 id 返回 404——评审 2.0 MA-10：
+                   记账从 gen 移到 worker，错误与断连运行的记录不再丢失）。
 
 并发与内存边界（评审 2.0 MA-4）：
 - 生成器是 async 的：不再阻塞 anyio 线程池 token——旧版同步生成器阻塞在
@@ -131,12 +133,24 @@ def create_app(
                 pass   # 事件循环已关（客户端与 portal 都没了）：worker 照常收尾
 
         agent = Agent(CancellableLLM(), registry, config, tracers=[tracer])
+        # MA-10：运行开始即占位——GET /runs/{id} 在运行中即可读到 status=running
+        records.put(run_id, "running", [], None)
 
         def worker():
             try:
                 result = agent.run(req.task, run_id=run_id)
+                # MA-10：记账在 worker 完成/异常时统一写——客户端断连（gen 不再被
+                # 消费）不再导致成功运行或崩溃运行的记录永久丢失
+                records.put(
+                    run_id, "completed",
+                    [json.loads(e.to_json()) for e in result.events],
+                    {"tokens_in": result.tokens_in, "tokens_out": result.tokens_out,
+                     "steps": result.steps, "stopped_reason": result.stopped_reason},
+                )
                 _post("__done__", result)
             except Exception as e:  # noqa: BLE001 - 后台线程错误转 error 帧不崩连接
+                records.put(run_id, "error",
+                            [json.loads(e.to_json()) for e in events], None)
                 _post("__error__", e)
             finally:
                 agent_slots.release()
@@ -152,12 +166,6 @@ def create_app(
                         yield f"data: {obj.to_json()}\n\n"
                     elif kind == "__done__":
                         result = obj
-                        records.put(
-                            run_id, "completed",
-                            [json.loads(e.to_json()) for e in result.events],
-                            {"tokens_in": result.tokens_in, "tokens_out": result.tokens_out,
-                             "steps": result.steps, "stopped_reason": result.stopped_reason},
-                        )
                         yield (
                             "event: done\ndata: "
                             + json.dumps(
@@ -172,10 +180,6 @@ def create_app(
                         )
                         break
                     else:   # __error__
-                        records.put(
-                            run_id, "error",
-                            [json.loads(e.to_json()) for e in events], None,
-                        )
                         yield (
                             "event: done\ndata: "
                             + json.dumps({"run_id": run_id, "error": str(obj)},
@@ -192,10 +196,13 @@ def create_app(
 
     @app.get("/runs/{run_id}")
     def get_run(run_id: str):
+        # MA-10：对不存在/已过期的 id 返回 404——恒 200+events:[] 是不可证伪的假契约
         rec = records.get(run_id)
         if rec is None:
-            return {"run_id": run_id, "events": []}
-        out = {"run_id": run_id, "events": rec["events"], **(rec["tokens"] or {})}
+            raise HTTPException(status_code=404, detail=f"运行记录不存在或已过期: {run_id}")
+        out = {"run_id": run_id, "status": rec["status"], "events": rec["events"]}
+        if rec["tokens"]:
+            out.update(rec["tokens"])
         return out
 
     @app.get("/")
