@@ -1,25 +1,36 @@
 """FastAPI 服务：SSE 流式跑 Agent + 运行记录查询。
 
-POST /agent/run  → SSE 逐事件推送（真流式：Agent 在后台线程跑，
-                   tracer 把事件推入队列，生成器边收边推——首事件
-                   在 Agent 结束前即可到达客户端）。
+POST /agent/run  → SSE 逐事件推送（真流式：Agent 在后台线程跑，tracer 把事件经
+                   loop.call_soon_threadsafe 推入 asyncio.Queue，**async 生成器**
+                   边收边推——首事件在 Agent 结束前即可到达客户端）。
 GET  /runs/{id}  → 该次运行的完整事件与 token 账目。
+
+并发与内存边界（评审 2.0 MA-4）：
+- 生成器是 async 的：不再阻塞 anyio 线程池 token——旧版同步生成器阻塞在
+  q.get() 上，40 token 线程池被慢 SSE 占满即饿死全部端点；
+- 信号量限制同时在跑的 Agent 数（默认 8），打满返回 429 背压；
+- 运行记录 LRU+TTL 淘汰（RunRecordStore），防长跑进程内存无界；
+- 客户端断连：生成器被取消，置协作式取消标志——worker 线程在下一次 LLM
+  调用前止损（线程不可强杀，ADR-4 同款边界；在飞的调用自然跑完）。
 """
 from __future__ import annotations
 
+import asyncio
+import collections
 import json
-import queue
+import queue  # noqa: F401  （保留 import 兼容外部引用；流式已改 asyncio.Queue）
 import threading
+import time
 from typing import Any
 import uuid
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
 from .core import Agent, AgentConfig, AgentEvent
-from .llm import LLMProvider
+from .llm import LLMError, LLMProvider
 from .tools import ToolRegistry
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
@@ -30,71 +41,162 @@ class RunRequest(BaseModel):
     mode: str = "react"
 
 
-def create_app(llm: LLMProvider, registry: ToolRegistry, config: AgentConfig | None = None) -> FastAPI:
+class RunRecordStore:
+    """运行记录册：LRU 上限 + TTL 淘汰（评审 2.0 MA-4）。
+
+    旧实现是 runs/tokens 两个普通 dict，永不淘汰——长跑进程内存随运行数无界增长。
+    worker 线程写、事件循环线程读，全部操作在锁内。
+    """
+
+    def __init__(self, max_entries: int = 128, ttl_seconds: float = 1800.0):
+        self._max = max(1, max_entries)
+        self._ttl = max(ttl_seconds, 0.001)
+        self._lock = threading.Lock()
+        self._data: "collections.OrderedDict[str, dict]" = collections.OrderedDict()
+
+    def put(self, run_id: str, status: str, events: list, tokens: dict | None) -> None:
+        now = time.monotonic()
+        with self._lock:
+            self._data[run_id] = {
+                "status": status, "events": events, "tokens": tokens, "_ts": now,
+            }
+            self._data.move_to_end(run_id)
+            while len(self._data) > self._max:
+                self._data.popitem(last=False)
+            # 懒式 TTL 清扫：put 时顺手清掉过期条目
+            expired = [k for k, v in self._data.items() if now - v["_ts"] > self._ttl]
+            for k in expired:
+                del self._data[k]
+
+    def get(self, run_id: str) -> dict | None:
+        with self._lock:
+            rec = self._data.get(run_id)
+            if rec is None:
+                return None
+            if time.monotonic() - rec["_ts"] > self._ttl:
+                del self._data[run_id]
+                return None
+            return {"status": rec["status"], "events": rec["events"], "tokens": rec["tokens"]}
+
+
+def create_app(
+    llm: LLMProvider,
+    registry: ToolRegistry,
+    config: AgentConfig | None = None,
+    max_concurrent_agents: int = 8,
+    record_max_entries: int = 128,
+    record_ttl_seconds: float = 1800.0,
+) -> FastAPI:
     app = FastAPI(title="miniagent")
-    runs: dict[str, list[dict]] = {}
-    tokens: dict[str, dict] = {}
+    records = RunRecordStore(record_max_entries, record_ttl_seconds)
+    agent_slots = threading.Semaphore(max(1, max_concurrent_agents))
 
     @app.post("/agent/run")
-    def run_agent(req: RunRequest):
+    async def run_agent(req: RunRequest):
+        # MA-4 背压：并发 Agent 数打满直接 429，不再无限排队占线程池
+        if not agent_slots.acquire(blocking=False):
+            raise HTTPException(
+                status_code=429,
+                detail=f"并发 Agent 数已达上限（{max_concurrent_agents}），请稍后重试",
+            )
         run_id = uuid.uuid4().hex[:12]
+        loop = asyncio.get_running_loop()
+        aq: "asyncio.Queue[tuple[str, Any]]" = asyncio.Queue()
         events: list[AgentEvent] = []
-        q: "queue.Queue[tuple[str, Any]]" = queue.Queue()
+        cancelled = threading.Event()
+
+        class CancellableLLM:
+            """MA-4 协作式取消：客户端断连后，下一次 LLM 调用前止损。
+
+            线程不可强杀（ADR-4 语义），在飞的调用自然跑完；取消以 LLMError
+            呈现，agent 循环按既有错误路径收尾（error 事件 + stopped_reason）。
+            """
+
+            def complete(self, messages, tools=None):
+                if cancelled.is_set():
+                    raise LLMError("客户端已断开，本次运行协作式取消")
+                return llm.complete(messages, tools)
+
+            def stream(self, messages):
+                return llm.stream(messages)
 
         def tracer(event: AgentEvent, messages):
             events.append(event)
-            q.put(("event", event))          # 真流式：事件发生即入队
+            _post("event", event)          # 真流式：事件发生即入队
 
-        agent = Agent(llm, registry, config, tracers=[tracer])
+        def _post(kind: str, obj: Any) -> None:
+            try:
+                loop.call_soon_threadsafe(aq.put_nowait, (kind, obj))
+            except RuntimeError:
+                pass   # 事件循环已关（客户端与 portal 都没了）：worker 照常收尾
 
-        holder: dict[str, Any] = {}
+        agent = Agent(CancellableLLM(), registry, config, tracers=[tracer])
 
         def worker():
             try:
                 result = agent.run(req.task, run_id=run_id)
-                holder["result"] = result
-                q.put(("__done__", result))
+                _post("__done__", result)
             except Exception as e:  # noqa: BLE001 - 后台线程错误转 error 帧不崩连接
-                q.put(("__error__", e))
+                _post("__error__", e)
+            finally:
+                agent_slots.release()
 
         threading.Thread(target=worker, daemon=True, name=f"agent-{run_id}").start()
 
-        def gen():
-            yield f"event: run\ndata: {json.dumps({'run_id': run_id}, ensure_ascii=False)}\n\n"
-            while True:
-                kind, obj = q.get()
-                if kind == "event":
-                    yield f"data: {obj.to_json()}\n\n"
-                elif kind == "__done__":
-                    result = obj
-                    runs[run_id] = [json.loads(e.to_json()) for e in result.events]
-                    tokens[run_id] = {
-                        "tokens_in": result.tokens_in, "tokens_out": result.tokens_out,
-                        "steps": result.steps, "stopped_reason": result.stopped_reason,
-                    }
-                    yield (
-                        "event: done\ndata: "
-                        + json.dumps(
-                            {"final": result.final, "run_id": run_id, **tokens[run_id]},
-                            ensure_ascii=False,
+        async def gen():
+            try:
+                yield f"event: run\ndata: {json.dumps({'run_id': run_id}, ensure_ascii=False)}\n\n"
+                while True:
+                    kind, obj = await aq.get()
+                    if kind == "event":
+                        yield f"data: {obj.to_json()}\n\n"
+                    elif kind == "__done__":
+                        result = obj
+                        records.put(
+                            run_id, "completed",
+                            [json.loads(e.to_json()) for e in result.events],
+                            {"tokens_in": result.tokens_in, "tokens_out": result.tokens_out,
+                             "steps": result.steps, "stopped_reason": result.stopped_reason},
                         )
-                        + "\n\n"
-                    )
-                    break
-                else:   # __error__
-                    yield (
-                        "event: done\ndata: "
-                        + json.dumps({"run_id": run_id, "error": str(obj)},
-                                     ensure_ascii=False)
-                        + "\n\n"
-                    )
-                    break
+                        yield (
+                            "event: done\ndata: "
+                            + json.dumps(
+                                {"final": result.final, "run_id": run_id,
+                                 "tokens_in": result.tokens_in,
+                                 "tokens_out": result.tokens_out,
+                                 "steps": result.steps,
+                                 "stopped_reason": result.stopped_reason},
+                                ensure_ascii=False,
+                            )
+                            + "\n\n"
+                        )
+                        break
+                    else:   # __error__
+                        records.put(
+                            run_id, "error",
+                            [json.loads(e.to_json()) for e in events], None,
+                        )
+                        yield (
+                            "event: done\ndata: "
+                            + json.dumps({"run_id": run_id, "error": str(obj)},
+                                         ensure_ascii=False)
+                            + "\n\n"
+                        )
+                        break
+            finally:
+                # 客户端断连（流被取消）或正常收尾都置协作式取消标志：
+                # worker 在下一次 LLM 调用前止损，不再为已离开的客户端白烧 token
+                cancelled.set()
 
         return StreamingResponse(gen(), media_type="text/event-stream")
 
     @app.get("/runs/{run_id}")
     def get_run(run_id: str):
-        return {"run_id": run_id, "events": runs.get(run_id, []), **tokens.get(run_id, {})}
+        rec = records.get(run_id)
+        if rec is None:
+            return {"run_id": run_id, "events": []}
+        out = {"run_id": run_id, "events": rec["events"], **(rec["tokens"] or {})}
+        return out
 
     @app.get("/")
     def index():
