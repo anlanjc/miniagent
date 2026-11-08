@@ -177,3 +177,23 @@ def test_openai_provider_bad_usage_wrapped():
                               base_url="http://mock", api_key="k", model="m")
     with pytest.raises(LLMError, match="usage"):
         llm.complete([{"role": "user", "content": "hi"}])
+
+
+# ---------- 评审 3.0 MA-13：usage 非 dict 真值同样收敛为 LLMError ----------
+
+@pytest.mark.parametrize("bad_usage", ["n/a", [1, 2], 42, True])
+def test_openai_provider_non_dict_truthy_usage_wrapped(bad_usage):
+    """usage 为非 dict 真值（"usage": "n/a" / [1] / 42）→ usage.get 的
+    AttributeError 裸抛穿透 Agent.run（core.py 只 except LLMError）。
+
+    MA-6 修复后两段 try 都不接 AttributeError：第一段只捕 KeyError/IndexError/
+    TypeError/JSONDecodeError，第二段 usage 的 try 只捕 TypeError/ValueError，
+    而 usage.get 在两段之间 —— 统一异常契约的漏网第一逃逸口（评审 3.0 MA-13）。
+    """
+    body = {"choices": [{"message": {"role": "assistant", "content": "ok"},
+                         "finish_reason": "stop"}], "usage": bad_usage}
+    transport = httpx.MockTransport(lambda req: httpx.Response(200, json=body))
+    llm = OpenAICompatibleLLM(client=httpx.Client(transport=transport),
+                              base_url="http://mock", api_key="k", model="m")
+    with pytest.raises(LLMError, match="usage"):
+        llm.complete([{"role": "user", "content": "hi"}])

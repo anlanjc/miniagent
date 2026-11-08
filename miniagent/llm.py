@@ -136,6 +136,10 @@ class OpenAICompatibleLLM:
         except (KeyError, IndexError, TypeError, json.JSONDecodeError) as e:
             raise LLMError(f"响应协议不符合 OpenAI 格式: {data!r}") from e
         usage = data.get("usage") or {}
+        if not isinstance(usage, dict):
+            # MA-13（评审 3.0）：非 dict 真值（"usage": "n/a"/[1]/42）在两段 try
+            # 之间裸抛 AttributeError——统一异常契约（docstring 承诺）的漏网口。
+            raise LLMError(f"响应 usage 字段非法: {usage!r}")
         try:
             tokens_in = int(usage.get("prompt_tokens") or 0)
             tokens_out = int(usage.get("completion_tokens") or 0)
