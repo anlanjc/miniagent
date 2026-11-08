@@ -14,6 +14,7 @@ import re
 import time
 import uuid
 from dataclasses import dataclass, field
+from functools import partial
 from itertools import islice
 from typing import Callable
 
@@ -257,11 +258,13 @@ class Agent:
         for t in self.tracers:
             t(ev, messages)
 
-    def _invoke_tool(self, req: ToolCallReq) -> tuple[str, str]:
+    def _invoke_tool(self, req: ToolCallReq, timeout: float | None = None) -> tuple[str, str]:
         """工具调用的纯执行部分（无事件）：权限闸 + 受控执行 + 限长。
 
         返回 (观察值, 事件类型)——权限拒绝用独立事件类型留痕（test_permissions 断言）。
         并行路径也复用它——并发线程里不能直接操作事件列表。
+        timeout 非空时透传给内层 tool.invoke（MA-1：内外超时一致，被困线程的寿命
+        由内层超时兜住，而不是固定 30s）。
         """
         try:
             tool = self.registry.get(req.name)
@@ -272,7 +275,10 @@ class Agent:
             if not allowed:
                 return f"[权限拒绝] {tool.name}: {reason}", "permission_denied"
         try:
-            observation = tool.invoke(req.arguments)
+            if timeout is not None:
+                observation = tool.invoke(req.arguments, timeout=timeout)
+            else:
+                observation = tool.invoke(req.arguments)
         except ToolError as e:
             observation = f"[工具错误] {e}"
         observation, _ = cap_tool_result(observation, self.config.guard.single_result_token_cap)
@@ -468,7 +474,11 @@ class Agent:
                                f"{req.name} {json.dumps(req.arguments, ensure_ascii=False)}",
                                step, messages)
                 outcomes = asyncio.run(
-                    execute_tools_async(batch, self._invoke_tool, cfg.parallel_tools)
+                    execute_tools_async(
+                        batch,
+                        partial(self._invoke_tool, timeout=cfg.parallel_tools.timeout),
+                        cfg.parallel_tools,
+                    )
                 )
                 if cfg.mode == "react":
                     # react 消息镜像（ADR-9 补记）：回灌模型的真实文本而非合成的 FC JSON——

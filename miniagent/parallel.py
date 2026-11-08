@@ -3,14 +3,20 @@
 设计（详见 docs/adr.md ADR-8）：
 - 入口 :func:`execute_tools_async`：一批 ToolCallReq 并发执行，结果按请求顺序返回；
 - 信号量限制同时在途的工具数（防打爆下游）；
-- 每个工具独立超时（asyncio.wait_for 包 to_thread）：慢工具被放弃（线程按 ADR-4
-  语义继续跑到自然结束），观察值置为超时占位，其余工具结果不受影响；
+- 每个工具独立超时（asyncio.wait_for 包 run_in_executor）：慢工具被放弃
+  （线程按 ADR-4 语义继续跑到自然结束），观察值置为超时占位，其余工具结果不受影响；
 - 工具本身仍是同步函数（ToolRegistry.invoke 的线程池超时/结果限长照常生效）——
   本模块只解决"批内并发"，不改变单个工具的执行语义。
+
+超时墙钟（评审 2.0 MA-1）：批使用**专用线程池**并在收尾 shutdown(wait=False)——
+被弃线程不进 asyncio 默认执行器，asyncio.run 收尾 shutdown_default_executor
+不会被忙线程 join 拖住；配合 core._invoke_tool 把 config.timeout 透传给内层
+tool.invoke（被困线程的内层超时同样到点），超时后整批在墙钟上即时返回。
 """
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 from dataclasses import dataclass, field
 
 from .llm import ToolCallReq
@@ -51,12 +57,18 @@ async def execute_tools_async(
     - 结果列表与 reqs 顺序严格一致（消息回灌依赖顺序正确）。
     """
     sem = asyncio.Semaphore(max(1, config.max_concurrency))
+    loop = asyncio.get_running_loop()
+    # MA-1：批次专用线程池（不用 asyncio 默认执行器）——wait_for 超时放弃的线程
+    # 留在这里，asyncio.run 收尾的 shutdown_default_executor 不再 join 忙线程。
+    pool = concurrent.futures.ThreadPoolExecutor(
+        max_workers=max(1, len(reqs)), thread_name_prefix="miniagent-parallel"
+    )
 
     async def one(req: ToolCallReq) -> ToolOutcome:
         async with sem:
             try:
                 result = await asyncio.wait_for(
-                    asyncio.to_thread(invoke, req), timeout=config.timeout
+                    loop.run_in_executor(pool, invoke, req), timeout=config.timeout
                 )
                 if isinstance(result, tuple):
                     observation, etype = result
@@ -72,4 +84,11 @@ async def execute_tools_async(
             except Exception as exc:  # noqa: BLE001 - 单工具异常降级为观察值
                 return ToolOutcome(req.name, req.arguments, f"[工具错误] {exc}", error=str(exc))
 
-    return list(await asyncio.gather(*(one(r) for r in reqs)))
+    try:
+        return list(await asyncio.gather(*(one(r) for r in reqs)))
+    finally:
+        # 不等待仍在跑的线程（线程无法强杀，只能放弃等待——ADR-4 同款已知限制），
+        # 并取消还在排队的任务。被困线程的实际寿命由内层 invoke 的超时兜底
+        # （core._invoke_tool 已透传 config.timeout）；解释器退出时由
+        # concurrent.futures 的 atexit 钩子统一收尾。
+        pool.shutdown(wait=False, cancel_futures=True)

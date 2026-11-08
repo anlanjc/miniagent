@@ -150,3 +150,60 @@ def test_agent_parallel_disabled_default_unchanged():
     assert result.final == "ok" and calls == [1, 2]
     types = [e.type for e in result.events]
     assert types == ["tool_call", "observation", "tool_call", "observation", "final"]
+
+
+# ---------- 评审 2.0 MA-1：并行超时的墙钟必须成立 ----------
+
+def test_timeout_wall_clock_not_blocked_by_abandoned_thread():
+    """超时后 asyncio.run 收尾不得被被弃线程拖住（专用线程池 + shutdown(wait=False)）。
+
+    修复前：被弃线程跑在默认执行器，asyncio.run 收尾 shutdown_default_executor
+    会 join 忙线程——timeout=0.2 + invoke 睡 1.0s 时墙钟≈1.0s 而非≈0.2s。
+    """
+    def invoke(req):
+        if req.name == "slow":
+            time.sleep(1.0)
+            return "late"
+        return "ok"
+
+    reqs = [ToolCallReq("slow", {}), ToolCallReq("f", {})]
+    t0 = time.perf_counter()
+    outcomes = asyncio.run(execute_tools_async(reqs, invoke, ParallelToolConfig(timeout=0.2)))
+    wall = time.perf_counter() - t0
+    assert outcomes[0].timed_out and "[工具超时]" in outcomes[0].observation
+    assert outcomes[1].observation == "ok"
+    assert wall < 0.8, f"超时墙钟不成立：wall={wall:.2f}s（被弃线程拖住了收尾）"
+
+
+def test_agent_parallel_timeout_passes_through_wall_clock():
+    """Agent 级：config.timeout 透传给内层 tool.invoke——被困线程寿命被超时兜住。
+
+    修复前：内层 Tool.invoke 固定 30s 超时，被弃线程要等工具自然跑完（本用例 1s）
+    才结束，asyncio.run 收尾 join 拖到≈1s；修复后内层 0.3s 即抛 ToolError，
+    墙钟回到超时本身量级。
+    """
+    from miniagent import Agent, AgentConfig, LLMResponse, ToolCallReq, ToolRegistry, tool
+
+    @tool
+    def slow() -> str:
+        """睡 1 秒的慢工具"""
+        time.sleep(1.0)
+        return "slow-done"
+
+    @tool
+    def quick() -> str:
+        """快工具"""
+        return "quick-done"
+
+    llm = MockLLM([
+        fc_multi([("slow", {}), ("quick", {})]),
+        LLMResponse(content="完成"),
+    ])
+    cfg = AgentConfig(mode="fc", parallel_tools=ParallelToolConfig(timeout=0.3))
+    t0 = time.perf_counter()
+    result = Agent(llm, ToolRegistry([slow, quick]), cfg).run("并行超时")
+    wall = time.perf_counter() - t0
+    assert result.stopped_reason == "completed"
+    timeout_obs = [e.payload for e in result.events if "超时" in e.payload]
+    assert timeout_obs and timeout_obs[0].startswith("[工具错误]")   # MA-5 归一后仍成立
+    assert wall < 0.7, f"内层超时未透传：wall={wall:.2f}s（内层仍按 30s 兜底）"
