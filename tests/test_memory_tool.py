@@ -98,3 +98,49 @@ def test_agent_loop_uses_recall(mem_tools):
     result = agent.run("你知道我叫什么吗？")
     assert result.final and "李雷" in result.final
     assert any(e.type == "tool_call" and "recall" in e.payload for e in result.events)
+
+
+# ---------- 评审 2.0 MA-3：并发 remember 的 check-then-act 串行化 ----------
+
+def test_concurrent_remember_no_duplicate_rows(tmp_path, monkeypatch):
+    """两个工具实例并发 remember 同一事实（跨实例共享同一库）：同一事实只落一行。
+
+    修复前：单例锁只护 store 创建不护使用；memomind 侧的写锁是 MemoChat 实例级的
+    （每次 make_memory_tools 都新建实例，锁不跨实例）——check-then-act
+    （list_active 快照→决策→apply_ops）竞态下两边都拿到空快照 → 都判 ADD → 重复落库。
+    """
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    tools_a = make_memory_tools(db_path=tmp_path / "mem.db", session_id="race-a")
+    tools_b = make_memory_tools(db_path=tmp_path / "mem.db", session_id="race-b")
+
+    # memomind 的 sys.path 注入发生在 make_memory_tools 内部——工厂调用后再导入
+    from memomind.store import MemoryStore
+
+    orig_list_active = MemoryStore.list_active
+
+    def slow_list_active(self, *a, **k):
+        time.sleep(0.05)   # 放大 TOCTOU 窗口：修复前两线程都拿到空快照 → 各落一行
+        return orig_list_active(self, *a, **k)
+
+    monkeypatch.setattr(MemoryStore, "list_active", slow_list_active)
+
+    barrier = threading.Barrier(2)
+
+    def worker(remember):
+        barrier.wait(timeout=5)
+        return remember("我叫李雷，我主要投后端开发")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outs = list(pool.map(worker, [tools_a[0].fn, tools_b[0].fn]))
+
+    store = MemoryStore(str(tmp_path / "mem.db"))
+    # 这句话抽两个事实（name=李雷 / target_role=后端开发）——按谓词各 1 行才是去重口径
+    by_pred: dict[str, int] = {}
+    for r in store.list_active():
+        by_pred[r.predicate] = by_pred.get(r.predicate, 0) + 1
+    dup = {p: n for p, n in by_pred.items() if n > 1}
+    assert not dup, f"同一事实重复落库（check-then-act 竞态）: {dup}"
+    assert any("新增" in o for o in outs) and any("确认已有" in o for o in outs)

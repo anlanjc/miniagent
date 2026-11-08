@@ -13,9 +13,18 @@ recall 走混合检索（词面+意图映射+图邻域）并渲染成注入块�
 - 失败文案区分"缺 memomind 包"与"缺依赖"两种情况；sys.path 注入失败即回滚
 - remember 返回人话摘要（不再暴露 UPDATE:supersede 等内部术语给模型）
 - 默认 db 落 ~/.miniagent/memory.db（与安装布局解耦）
+
+并发修订（评审 2.0 MA-3）：单例锁只护 store 创建不护使用——并行工具路径（to_thread）
+与 API 每请求一线程都会多线程共用同一 MemoryStore，list_active→decide→apply_ops 是
+check-then-act，并发 remember 同义事实会重复落库。memomind 侧 MM-5 修复在单个
+MemoChat 实例内有写锁，但每次 make_memory_tools 都新建 MemoChat（锁不跨实例，
+跨实例并发仍竞态）——所以本模块按 **db_path 维护共享操作锁**（与 store 单例同
+key 策略），串行化同库所有 remember/recall 的"快照判定+落库/读"临界区；
+跨进程写锁竞争（busy_timeout 耗尽后的 OperationalError）转可读工具错误。
 """
 from __future__ import annotations
 
+import sqlite3
 import sys
 import threading
 from pathlib import Path
@@ -57,6 +66,7 @@ def _ensure_memomind_importable() -> None:
 
 
 _STORE_CACHE: dict[str, object] = {}
+_OPS_LOCKS: dict[str, threading.Lock] = {}
 _STORE_LOCK = threading.Lock()
 
 
@@ -70,6 +80,21 @@ def _get_store(db_path: Path):
             db_path.parent.mkdir(parents=True, exist_ok=True)
             _STORE_CACHE[key] = MemoryStore(key)
         return _STORE_CACHE[key]
+
+
+def _get_ops_lock(db_path: Path) -> threading.Lock:
+    """按解析后路径取共享操作锁（评审 2.0 MA-3）。
+
+    锁必须与 store 单例同 key：make_memory_tools 每次调用都新建 MemoChat，
+    memomind 的实例级写锁不跨实例——两个工具实例并发操作同一库时，
+    check-then-act（list_active 快照→决策→落库）仍会重复落库。
+    """
+    key = str(db_path.resolve())
+    with _STORE_LOCK:
+        lock = _OPS_LOCKS.get(key)
+        if lock is None:
+            lock = _OPS_LOCKS[key] = threading.Lock()
+        return lock
 
 
 def make_memory_tools(
@@ -89,7 +114,10 @@ def make_memory_tools(
     if db_path is None:
         default_dir = Path.home() / ".miniagent"
         db_path = default_dir / "memory.db"      # 评审 B4：与安装布局解耦
-    store = _get_store(Path(db_path))
+    db_path = Path(db_path)
+    store = _get_store(db_path)
+    # MA-3：与 store 单例同 key 的共享操作锁——跨 make_memory_tools 实例也互斥
+    _ops_lock = _get_ops_lock(db_path)
     chat = MemoChat(
         store,
         RuleExtractor(),
@@ -108,18 +136,32 @@ def make_memory_tools(
             parts.append(f"{kind_map.get(op, op)}({target})")
         return "，".join(parts) if parts else "无变化"
 
+    # MA-3：进程内按库串行化"快照判定→落库"——remember 的 check-then-act
+    # （list_active 快照 → 决策 → apply_ops）与 recall 的读都必须与对方的写互斥，
+    # 否则并发 remember 同义事实两边都判 ADD → 同一事实落两行。
+    # 锁粒度=单次工具调用（SQLite 操作短暂持锁）；锁本体按 db_path 共享（跨实例互斥）。
     def remember(fact: str) -> str:
         """把关于用户的重要事实写入长期记忆（走抽取→决策→落库全链路）。"""
-        result = chat.handle(session_id, fact)
+        try:
+            with _ops_lock:
+                result = chat.handle(session_id, fact)
+        except sqlite3.OperationalError as e:
+            # 跨进程写锁竞争（本进程已被 _ops_lock 串行化；多进程由
+            # store 的 busy_timeout 兜 5s，仍冲突则如实上报而非裸栈）
+            return f"[记忆库忙] SQLite 写锁冲突，请稍后重试（{e}）"
         if not result.ops:
             return "没有从这句话里识别出可记录的新记忆（疑问句或闲聊不落库）。"
         return f"已写入长期记忆（{len(result.ops)} 条操作）：{_human_ops_summary(result)}"
 
     def recall(query: str) -> str:
         """按语义检索长期记忆，返回带来源与时效标注的记忆块。"""
-        now = clock() if clock else None
-        scored = chat.retriever.retrieve(query, now)
-        block = chat.retriever.render_block(scored, now)
+        try:
+            with _ops_lock:
+                now = clock() if clock else None
+                scored = chat.retriever.retrieve(query, now)
+                block = chat.retriever.render_block(scored, now)
+        except sqlite3.OperationalError as e:
+            return f"[记忆库忙] SQLite 读冲突，请稍后重试（{e}）"
         return block if block else "（无相关长期记忆）"
 
     return [
