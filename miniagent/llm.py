@@ -119,25 +119,34 @@ class OpenAICompatibleLLM:
 
     @staticmethod
     def _parse(data: dict) -> LLMResponse:
+        # MA-6（评审 2.0）：协议解析全程包进 try——docstring 声明 LLMError 是
+        # "网络/配置/协议解析"的统一异常，KeyError/JSONDecodeError 等裸抛会穿透
+        # Agent.run（core.py 只 except LLMError）。真模型 finish_reason=length
+        # 截断长参数（arguments 为坏 JSON）即此形态。
         try:
             msg = data["choices"][0]["message"]
             finish = data["choices"][0].get("finish_reason", "stop")
-        except (KeyError, IndexError) as e:
+            calls = [
+                ToolCallReq(
+                    name=c["function"]["name"],
+                    arguments=json.loads(c["function"]["arguments"] or "{}"),
+                )
+                for c in msg.get("tool_calls") or []
+            ]
+        except (KeyError, IndexError, TypeError, json.JSONDecodeError) as e:
             raise LLMError(f"响应协议不符合 OpenAI 格式: {data!r}") from e
-        calls = [
-            ToolCallReq(
-                name=c["function"]["name"],
-                arguments=json.loads(c["function"]["arguments"] or "{}"),
-            )
-            for c in msg.get("tool_calls") or []
-        ]
         usage = data.get("usage") or {}
+        try:
+            tokens_in = int(usage.get("prompt_tokens") or 0)
+            tokens_out = int(usage.get("completion_tokens") or 0)
+        except (TypeError, ValueError) as e:
+            raise LLMError(f"响应 usage 字段非法: {usage!r}") from e
         return LLMResponse(
             content=msg.get("content"),
             tool_calls=calls,
             finish_reason=finish or "stop",
-            tokens_in=int(usage.get("prompt_tokens") or 0),
-            tokens_out=int(usage.get("completion_tokens") or 0),
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
         )
 
     def complete(self, messages: list[dict], tools: list[dict] | None = None) -> LLMResponse:
@@ -152,7 +161,11 @@ class OpenAICompatibleLLM:
             raise LLMError(f"LLM 接口返回 {e.response.status_code}: {e.response.text[:200]}") from e
         except httpx.HTTPError as e:
             raise LLMError(f"LLM 网络错误: {e}") from e
-        return self._parse(resp.json())
+        try:
+            data = resp.json()
+        except ValueError as e:  # json.JSONDecodeError：200 + HTML/截断响应体
+            raise LLMError(f"LLM 返回了非 JSON 响应体: {resp.text[:200]!r}") from e
+        return self._parse(data)
 
     def stream(self, messages: list[dict]) -> Iterator[str]:
         """SSE 流式：逐块产出 content 增量，tool_calls 场景不适用流式。"""

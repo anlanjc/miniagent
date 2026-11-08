@@ -124,3 +124,56 @@ def test_openai_provider_stream_sse():
         base_url="http://mock", api_key="k", model="m",
     )
     assert "".join(llm.stream([{"role": "user", "content": "hi"}])) == "你好"
+
+
+# ---------- 评审 2.0 MA-6：协议解析异常统一收敛为 LLMError ----------
+
+def test_openai_provider_truncated_tool_arguments_wrapped():
+    """finish_reason=length 截断长参数（真模型常见）→ 坏 JSON 必须包成 LLMError。
+
+    修复前：_parse 里 calls 推导在 try 之外，json.JSONDecodeError 裸抛穿透
+    Agent.run（core.py 只 except LLMError），按文档 catch LLMError 的使用者崩溃。
+    """
+    body = {"choices": [{"message": {"role": "assistant", "content": None,
+                                     "tool_calls": [{"type": "function",
+                                                     "function": {"name": "add",
+                                                                  "arguments": "{bad json"}}]},
+                         "finish_reason": "length"}]}
+    transport = httpx.MockTransport(lambda req: httpx.Response(200, json=body))
+    llm = OpenAICompatibleLLM(client=httpx.Client(transport=transport),
+                              base_url="http://mock", api_key="k", model="m")
+    with pytest.raises(LLMError, match="协议"):
+        llm.complete([{"role": "user", "content": "hi"}])
+
+
+def test_openai_provider_malformed_tool_call_shape_wrapped():
+    """tool_call 元素缺 function 键（KeyError）/ 非法类型（TypeError）同样收敛为 LLMError。"""
+    body = {"choices": [{"message": {"role": "assistant", "content": None,
+                                     "tool_calls": [{"type": "function"}]},
+                         "finish_reason": "stop"}]}
+    transport = httpx.MockTransport(lambda req: httpx.Response(200, json=body))
+    llm = OpenAICompatibleLLM(client=httpx.Client(transport=transport),
+                              base_url="http://mock", api_key="k", model="m")
+    with pytest.raises(LLMError, match="协议"):
+        llm.complete([{"role": "user", "content": "hi"}])
+
+
+def test_openai_provider_non_json_body_wrapped():
+    """上游返回 200 + HTML/截断体（内网代理常见）→ resp.json() 异常包成 LLMError。"""
+    transport = httpx.MockTransport(lambda req: httpx.Response(200, text="<html>gateway</html>"))
+    llm = OpenAICompatibleLLM(client=httpx.Client(transport=transport),
+                              base_url="http://mock", api_key="k", model="m")
+    with pytest.raises(LLMError, match="JSON"):
+        llm.complete([{"role": "user", "content": "hi"}])
+
+
+def test_openai_provider_bad_usage_wrapped():
+    """usage 字段非数值（int() 失败）同样收敛为 LLMError，不裸抛。"""
+    body = {"choices": [{"message": {"role": "assistant", "content": "ok"},
+                         "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": "abc", "completion_tokens": None}}
+    transport = httpx.MockTransport(lambda req: httpx.Response(200, json=body))
+    llm = OpenAICompatibleLLM(client=httpx.Client(transport=transport),
+                              base_url="http://mock", api_key="k", model="m")
+    with pytest.raises(LLMError, match="usage"):
+        llm.complete([{"role": "user", "content": "hi"}])
