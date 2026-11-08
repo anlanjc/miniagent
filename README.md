@@ -2,9 +2,9 @@
 
 > 零 Agent 框架依赖（不用 LangChain/LangGraph），纯 Python 实现 Agent 循环、工具注册、
 > 上下文工程、checkpoint 恢复、死循环护栏与子 Agent 委派。
-> **115 项 pytest 全绿（全 mock 无网络）｜12 任务 × 3 条件对照评测数字见下文。**
+> **142 项 pytest 全绿（全 mock 无网络，2026-11-09 实跑口径）｜12 任务 × 3 条件对照评测数字见下文。**
 >
-> [![CI](https://github.com/anlanjc/miniagent/actions/workflows/ci.yml/badge.svg)](https://github.com/anlanjc/miniagent/actions/workflows/ci.yml) [![tests](https://img.shields.io/badge/pytest-115%20passed-brightgreen)]() [![deps](https://img.shields.io/badge/依赖-零框架·纯实现-blue)]() [![评测](https://img.shields.io/badge/对照评测-12任务×3条件-blue)]()
+> [![CI](https://github.com/anlanjc/miniagent/actions/workflows/ci.yml/badge.svg)](https://github.com/anlanjc/miniagent/actions/workflows/ci.yml) [![tests](https://img.shields.io/badge/pytest-142%20passed-brightgreen)]() [![deps](https://img.shields.io/badge/依赖-零框架·纯实现-blue)]() [![评测](https://img.shields.io/badge/对照评测-12任务×3条件-blue)]()
 
 ## 架构总览
 
@@ -50,7 +50,7 @@ flowchart TB
 ```bash
 python -m venv .venv
 .venv/Scripts/python -m pip install -i https://pypi.org/simple/ -r requirements.txt
-.venv/Scripts/python -m pytest -q                      # 54 passed
+.venv/Scripts/python -m pytest -q                      # 142 passed（评审2.0 MA-12：总数以实跑为准，分项见 EVIDENCE）
 .venv/Scripts/python examples/demo_tools.py            # 多工具任务
 .venv/Scripts/python examples/demo_context.py          # 触发上下文压缩
 .venv/Scripts/python examples/demo_swarm.py            # 子 Agent 委派
@@ -84,6 +84,12 @@ set MINIAGENT_LLM_MODEL=deepseek-v4-flash-0731
 诚实补一句：压缩收益随任务变长才显现，短任务上我反而推荐加大预算不压缩。
 
 明细：`evals/eval_results.json`。
+
+> 口径注（评审2.0 MA-7 修复后，2026-11-09 复跑）：压缩修复（收敛保证+摘要 memo+开销入账）
+> 改变了 B/C 条件的 token 账目——B 主循环 11,629 / 摘要开销 3,871（重复摘要被 memo 消灭，
+> 修复前同条件摘要开销 8,718）、C 11,274（硬截断分支同样收敛）。**结论不变：压缩 12/12 vs
+> 硬截断 10/12**。上表数字为 2026-10-28 首跑存档（A 条件 23,150 系 ADR-9 消息镜像改造后的
+> 存档口径），复跑命令 `python evals/run_eval.py`。
 
 ## 与 LangChain/LangGraph 的取舍（什么时候自研）
 
@@ -135,7 +141,7 @@ set MINIAGENT_LLM_MODEL=deepseek-v4-flash-0731
 ```
 miniagent/
 ├── miniagent/          # 包：llm/tools/core/context/guard/memory/swarm/api
-├── tests/              # 90 项测试（全 mock，无网络）
+├── tests/              # 142 项测试（全 mock，无网络）
 ├── examples/           # 3 个确定性 demo + real_smoke.py（配 key 跑真模型）
 ├── evals/              # 12 任务 × 3 条件对照评测 + eval_results.json
 ├── static/             # 单文件控制台页（SSE 流式渲染）
@@ -157,7 +163,7 @@ Agent 通过 `remember` / `recall` 两个工具获得跨会话记忆（接入同
 
 ## 工具权限分级 + 人工确认（原创）
 
-只读/写入/危险三级权限闸：未声明的工具默认只读；**危险类未接人工确认通道时对模型隐藏菜单**（不给提示注入留入口），接入 confirmer 后高危调用必须人工放行（human-in-the-loop 挂起点）。每个判定产生审计记录；拒绝以 `[权限拒绝]` 观察值回灌——模型自行调整、循环不崩。**支持 DynamicRule 按参数动态判级**（如写部署目录 → 升级危险）。13 项权限测试（全量 86 绿）；设计论证见 `docs/permissions_adr.md`。
+只读/写入/危险三级权限闸：未声明的工具默认只读；**危险类未接人工确认通道时对模型隐藏菜单**（不给提示注入留入口），接入 confirmer 后高危调用必须人工放行（human-in-the-loop 挂起点）。每个判定产生审计记录；拒绝以 `[权限拒绝]` 观察值回灌——模型自行调整、循环不崩。**支持 DynamicRule 按参数动态判级**（如写部署目录 → 升级危险）。13 项权限测试（全量 142 绿）；设计论证见 `docs/permissions_adr.md`。
 
 ## 真模型冒烟结果（deepseek-v4-flash，2026-10-28）
 
@@ -168,4 +174,4 @@ Agent 通过 `remember` / `recall` 两个工具获得跨会话记忆（接入同
 
 ## Supervisor 多 Agent 拓扑（原创）
 
-中心路由 + 能力化 worker：rule 路由（关键词，确定性）/ llm 路由（路由模型选人，非法名抛 RoutingError）双档；**聚合预算**跨 worker 控成本（超限产出部分结果+over_budget 标记）；worker 失败透传 stopped_reason 归因；**run_many 并发派发**（线程池+聚合预算+按序返回）。12 项测试（全量 86 绿）；与 swarm（手动委派）的分工论证见 `docs/supervisor_adr.md`。零网络演示：`.venv/Scripts/python examples/demo_supervisor.py`——MockLLM + 两个关键词 worker 走三场景（路由命中含 RoutingError 可见 / 聚合预算超限=部分结果 / worker 失败归因），每单打印逐事件与跨 worker 聚合账目。
+中心路由 + 能力化 worker：rule 路由（关键词，确定性）/ llm 路由（路由模型选人，非法名抛 RoutingError）双档；**聚合预算**跨 worker 控成本（超限产出部分结果+over_budget 标记）；worker 失败透传 stopped_reason 归因；**run_many 并发派发**（线程池+聚合预算+按序返回；锁只护聚合账目，执行真并发——评审2.0 MA-2 修复）。14 项测试（全量 142 绿）；与 swarm（手动委派）的分工论证见 `docs/supervisor_adr.md`。零网络演示：`.venv/Scripts/python examples/demo_supervisor.py`——MockLLM + 两个关键词 worker 走三场景（路由命中含 RoutingError 可见 / 聚合预算超限=部分结果 / worker 失败归因），每单打印逐事件与跨 worker 聚合账目。
