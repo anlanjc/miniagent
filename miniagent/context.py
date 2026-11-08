@@ -2,9 +2,17 @@
 
 策略：system 消息与最近 keep_recent 条消息原文保留，更早的历史滚动摘要压缩。
 对应面试真题："上下文压缩丢信息怎么最小化"——摘要后保留检查是关键差异点。
+
+收敛保证与开销入账（评审 2.0 MA-7）：
+- 一次压缩后 total ≤ max_tokens（fit 兜底：丢最旧留痕 → 单条硬截断），
+  消灭"压缩后仍超 → 每步重复摘要"的不收敛循环；
+- 摘要按内容指纹 memo——to_summarize 不变的重试步不再重复调用摘要 LLM；
+- 摘要调用的 token 开销记入 CompressionEvent.summary_tokens_*，由主循环并入
+  预算总账，max_total_tokens 熔断覆盖压缩开销（ADR-7 语义补全）。
 """
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass, field
 
 from .llm import LLMProvider, estimate_tokens
@@ -16,6 +24,8 @@ class ContextConfig:
     keep_recent: int = 4          # 压缩时原文保留的最近消息条数
     summary_max_tokens: int = 300 # 摘要自身的长度约束（写入 prompt）
     allow_compression: bool = True  # False 时超预算直接硬截断（评测对照用）
+    summary_memo_size: int = 32   # 摘要指纹缓存条数上限（0=关闭 memo）
+    summary_cache: dict = field(default_factory=dict, compare=False, repr=False)
 
 
 @dataclass
@@ -26,6 +36,8 @@ class CompressionEvent:
     summarized_count: int
     kept_keys: list[str] = field(default_factory=list)   # 保留检查发现的关键信息
     dropped_keys: list[str] = field(default_factory=list) # 保留检查发现丢失的关键信息
+    summary_tokens_in: int = 0   # MA-7：摘要调用的 token 开销（并入主循环预算总账）
+    summary_tokens_out: int = 0
 
     @property
     def saved_tokens(self) -> int:
@@ -39,14 +51,21 @@ SUMMARY_PROMPT = (
 )
 
 
-def summarize_history(llm: LLMProvider, history: list[dict], cfg: ContextConfig) -> str:
-    """调用 provider 生成执行历史摘要。MockLLM 下由脚本提供确定性摘要。"""
-    transcript = "\n".join(
+def _transcript(history: list[dict]) -> str:
+    """摘要输入的规范文本（transcript 既是 prompt 也是 memo 指纹的输入）。"""
+    return "\n".join(
         f"[{m.get('role')}] {(m.get('content') or '')[:500]}" for m in history
     )
-    prompt = SUMMARY_PROMPT.format(limit=cfg.summary_max_tokens, history=transcript)
+
+
+def summarize_history(llm: LLMProvider, history: list[dict], cfg: ContextConfig) -> tuple[str, int, int]:
+    """调用 provider 生成执行历史摘要，返回 (摘要, tokens_in, tokens_out)。
+
+    MockLLM 下由脚本提供确定性摘要；token 数用于把压缩开销并入预算总账（MA-7）。
+    """
+    prompt = SUMMARY_PROMPT.format(limit=cfg.summary_max_tokens, history=_transcript(history))
     resp = llm.complete([{"role": "user", "content": prompt}])
-    return (resp.content or "").strip()
+    return (resp.content or "").strip(), resp.tokens_in, resp.tokens_out
 
 
 def check_preserved(summary: str, dropped: list[dict], keywords: list[str]) -> tuple[list[str], list[str]]:
@@ -60,6 +79,59 @@ def check_preserved(summary: str, dropped: list[dict], keywords: list[str]) -> t
     return kept, lost
 
 
+def _fit_to_budget(new_messages: list[dict], cfg: ContextConfig,
+                   event: CompressionEvent) -> list[dict]:
+    """MA-7 收敛保证：压缩产物仍超预算时，按信息价值优先级强制收敛到 ≤ max_tokens。
+
+    顺序：①丢最旧的非摘要原文（「[历史摘要]」是已压缩产物、信息密度最高，
+    最后动它——先丢它会让保留检查保住的关键事实随摘要一起蒸发）；
+    ②只剩一条原文（或无摘要）仍超 → 该条按剩余份额截断（保留头部）；
+    ③仍超（只剩摘要或截断标记开销）→ 对最后一条按预算截断。
+    system 永不动；system 本身超预算属配置错误，原样返回（诚实边界）。
+    不修改入参 dict（截断生成新 dict），丢失全部留痕进 event.dropped_keys。
+    """
+
+    def est(msgs: list[dict]) -> int:
+        return sum(estimate_tokens(m.get("content") or "") for m in msgs)
+
+    def is_summary(m: dict) -> bool:
+        return (m.get("content") or "").startswith("[历史摘要]")
+
+    sys_msgs = [m for m in new_messages if m.get("role") == "system"]
+    body = [m for m in new_messages if m.get("role") != "system"]
+    if est(sys_msgs) > cfg.max_tokens:
+        return new_messages
+    # ① 丢最旧的非摘要原文（至少给最近原文留一条，不丢光）
+    while (len([m for m in body if not is_summary(m)]) > 1
+           and est(sys_msgs) + est(body) > cfg.max_tokens):
+        dropped = body.pop(next(i for i, m in enumerate(body) if not is_summary(m)))
+        head = (dropped.get("content") or "")[:20]
+        event.dropped_keys.append(f"[压缩兜底硬丢] {dropped.get('role')}: {head}…")
+    # ② 只剩一条原文仍超：摘要让出份额，原文截断到剩余预算
+    if (est(sys_msgs) + est(body) > cfg.max_tokens
+            and any(not is_summary(m) for m in body)):
+        summary_tok = est([m for m in body if is_summary(m)])
+        avail = (cfg.max_tokens - est(sys_msgs) - summary_tok) or (cfg.max_tokens - est(sys_msgs))
+        m = [m for m in body if not is_summary(m)][-1]
+        content = m.get("content") or ""
+        ratio = avail / max(est([m]), 1)
+        cut = max(int(len(content) * ratio * 0.95), 1)
+        body[body.index(m)] = {**m, "content": content[:cut] + "\n…[压缩兜底截断]"}
+        event.dropped_keys.append("[压缩兜底截断] 最近 1 条按剩余预算限长")
+    # ③ 兜底：对最后一条按预算截断（覆盖只剩摘要/标记开销的残余），最多 3 轮
+    for _ in range(3):
+        if not body or est(sys_msgs) + est(body) <= cfg.max_tokens:
+            break
+        m = body[-1]
+        content = m.get("content") or ""
+        budget = cfg.max_tokens - est(sys_msgs)
+        ratio = budget / max(est([m]), 1)
+        cut = max(int(len(content) * ratio * 0.92), 1)
+        body[-1] = {**m, "content": content[:cut] + "\n…[压缩兜底截断]"}
+        event.dropped_keys.append("[压缩兜底截断] 按剩余预算限长")
+    return sys_msgs + body
+
+
 def compress_messages(
     messages: list[dict],
     llm: LLMProvider,
@@ -68,7 +140,8 @@ def compress_messages(
 ) -> tuple[list[dict], CompressionEvent | None]:
     """把消息列表压进预算：不超预算原样返回；超了就 system+摘要+近 N 条。
 
-    返回 (新消息列表, CompressionEvent 或 None)。
+    返回 (新消息列表, CompressionEvent 或 None)。事件携带摘要调用的 token 开销
+    （summary_tokens_in/out，MA-7），由主循环并入预算总账。
     """
     total = sum(estimate_tokens(m.get("content") or "") for m in messages)
     if total <= cfg.max_tokens:
@@ -84,22 +157,39 @@ def compress_messages(
 
     # 硬截断模式（评测对照组）：丢掉中段历史，不做摘要，信息直接丢失
     if not cfg.allow_compression:
-        new_messages = system + kept_recent
         event = CompressionEvent(
             before_tokens=total, after_tokens=0, summarized_count=0,
             dropped_keys=list(keywords or []),
         )
+        new_messages = _fit_to_budget(system + kept_recent, cfg, event)
         event.after_tokens = sum(estimate_tokens(m.get("content") or "") for m in new_messages)
         return new_messages, event
-
-    summary = summarize_history(llm, to_summarize, cfg) if to_summarize else ""
 
     event = CompressionEvent(
         before_tokens=total,
         after_tokens=0,
         summarized_count=len(to_summarize),
     )
+    summary, s_in, s_out = "", 0, 0
     if to_summarize:
+        # MA-7：按内容指纹 memo——to_summarize 不变（格式重试/写后校验重试步）
+        # 不再重复调用摘要 LLM；缓存挂在 cfg 上（同一配置跨步复用），FIFO 淘汰
+        if cfg.summary_memo_size > 0:
+            fingerprint = hashlib.sha1(_transcript(to_summarize).encode("utf-8")).hexdigest()
+            cached = cfg.summary_cache.get(fingerprint)
+        else:
+            fingerprint, cached = None, None
+        if cached is not None:
+            summary = cached[0]
+            s_in, s_out = 0, 0   # memo 命中：本次无新 LLM 调用，无新增开销
+        else:
+            summary, s_in, s_out = summarize_history(llm, to_summarize, cfg)
+            if fingerprint is not None:
+                cache = cfg.summary_cache
+                while len(cache) >= cfg.summary_memo_size:
+                    cache.pop(next(iter(cache)))
+                cache[fingerprint] = (summary, s_in, s_out)
+
         if keywords:
             event.kept_keys, event.dropped_keys = check_preserved(summary, to_summarize, keywords)
 
@@ -111,5 +201,7 @@ def compress_messages(
     else:
         new_messages = system + kept_recent
 
+    event.summary_tokens_in, event.summary_tokens_out = s_in, s_out
+    new_messages = _fit_to_budget(new_messages, cfg, event)
     event.after_tokens = sum(estimate_tokens(m.get("content") or "") for m in new_messages)
     return new_messages, event

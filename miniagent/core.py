@@ -360,6 +360,10 @@ class Agent:
                 messages, self.summarizer, cfg.context, cfg.compress_keywords
             )
             if comp is not None:
+                # MA-7：摘要调用的 token 开销并入预算总账——max_total_tokens 熔断
+                # 覆盖压缩开销（否则压缩调用绕过熔断，真模型下成本失控）
+                tokens_in += comp.summary_tokens_in
+                tokens_out += comp.summary_tokens_out
                 self._emit(events, "compression",
                            f"压缩 {comp.summarized_count} 条历史，"
                            f"{comp.before_tokens}→{comp.after_tokens} tokens，"

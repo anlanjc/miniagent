@@ -149,3 +149,33 @@ def test_token_budget_default_none_no_behavior_change(registry):
     result = run_agent(llm, registry)
     assert result.final == "3" and result.stopped_reason == "completed"
     assert "max_total_tokens" not in str(GuardConfig.__dataclass_fields__["max_total_tokens"].default)
+
+
+# ---------- 评审 2.0 MA-7：压缩（摘要）开销必须入预算账并参与熔断 ----------
+
+def test_compression_overhead_counts_into_budget(registry):
+    """摘要 LLM 调用的 token 计入 tokens_in/out → max_total_tokens 熔断覆盖压缩开销。
+
+    修复前：压缩调用不走主循环记账，绕过预算熔断——真模型下每步摘要调用成本失控。
+    """
+    from tests.conftest import react_final, react_step
+
+    llm = MockLLM([
+        react_step("第一步", "echo", {"text": "x"}),
+        react_step("第二步", "echo", {"text": "y"}),
+        react_final("完成"),
+    ])
+    # 摘要器返回超长摘要（2000 token 级开销）——预算 450 必然被压缩开销击穿
+    summarizer = MockLLM([LLMResponse(content="字" * 2000)] * 5)
+    config = AgentConfig(
+        mode="react",
+        context=ContextConfig(max_tokens=120, keep_recent=1),
+        guard=GuardConfig(max_total_tokens=450),
+    )
+    result = Agent(llm, registry, config, summarizer=summarizer).run("测试任务")
+    assert result.stopped_reason == "token_budget", (
+        f"压缩开销未入账：stopped_reason={result.stopped_reason}（修复前熔断不可见）")
+    assert any("token 预算熔断" in e.payload for e in result.events if e.type == "error")
+    # 熔断检查在循环顶：第 2 轮检查时压缩开销尚未入账（compress 在其后），合法放行；
+    # 第 3 轮检查时 2000+ token 的摘要开销已在账 → 熔断（修复前：3 次调用全部放行跑完）
+    assert len(llm.calls) == 2
