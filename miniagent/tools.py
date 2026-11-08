@@ -7,7 +7,9 @@ from __future__ import annotations
 import concurrent.futures
 import inspect
 import json
+import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable, get_args, get_origin, get_type_hints
 
 
@@ -16,6 +18,31 @@ class ToolError(Exception):
 
 
 _PRIMITIVES: dict[type, str] = {str: "string", int: "integer", float: "number", bool: "boolean"}
+
+# Windows 盘符（C: / c:\ 相对形态如 C:x 也拦）
+_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+
+
+def resolve_under(base: Path, path: str) -> Path:
+    """把模型可控的 path 参数安全落进 base 目录（评审 2.0 MA-9）。
+
+    拒绝（抛 ValueError）：绝对路径/盘符、任何含 ".." 段的路径、空串；
+    其余按 base 拼接后 resolve，再断言仍在 base 内（防符号链接等逃逸）。
+    所有以模型输出为 path 的写盘工具都应过这里——评测脚本的三处 write_file
+    （run_real_batch / run_eval / 协议恢复测试夹具）是同一款守卫的接线点。
+    """
+    if not isinstance(path, str) or not path.strip():
+        raise ValueError(f"拒绝非法路径: {path!r}")
+    p = Path(path)
+    if p.is_absolute() or _DRIVE_RE.match(path):
+        raise ValueError(f"拒绝绝对路径/盘符: {path!r}")
+    if ".." in p.parts:
+        raise ValueError(f"拒绝包含 '..' 的路径: {path!r}")
+    root = base.resolve()
+    resolved = (base / p).resolve()
+    if not (resolved == root or resolved.is_relative_to(root)):
+        raise ValueError(f"拒绝路径越界: {path!r} 落在 {root} 之外")
+    return resolved
 
 
 def _schema_for(hint: Any) -> dict:

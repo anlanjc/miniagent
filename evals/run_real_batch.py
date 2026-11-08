@@ -39,6 +39,7 @@ sys.path.insert(0, str(PROJ))
 
 from miniagent import Agent, AgentConfig, OpenAICompatibleLLM, ToolRegistry, tool  # noqa: E402
 from miniagent.guard import GuardConfig  # noqa: E402
+from miniagent.tools import resolve_under  # noqa: E402
 
 TOKEN_BUDGET = 24000            # 每任务 token 总预算（in+out）
 CAP_YUAN = 2.0                  # 本评测累计花费上限（保守估算口径）
@@ -90,8 +91,11 @@ def build_tools(workdir: Path) -> ToolRegistry:
 
     @tool
     def write_file(path: str, content: str) -> str:
-        """把内容写入结果文件（相对路径）"""
-        p = workdir / path
+        """把内容写入结果文件（相对路径；越界/绝对路径/.. 会被拒绝）"""
+        try:
+            p = resolve_under(workdir, path)   # MA-9：路径包含校验（模型可控参数）
+        except ValueError as e:
+            return f"[拒绝] {e}"
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(content, encoding="utf-8")
         return f"已写入 {path}（{len(content)} 字符）"

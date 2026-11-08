@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from miniagent import Agent, AgentConfig, LLMResponse, MockLLM, ToolRegistry, tool
 from miniagent.context import ContextConfig
+from miniagent.tools import resolve_under
 from tests.conftest import react_final, react_step
 
 # ---------------------------------------------------------------- 工具集
@@ -56,8 +57,13 @@ def calc(expression: str) -> str:
 def build_tools(tmp: Path) -> ToolRegistry:
     @tool
     def write_file(path: str, content: str) -> str:
-        """把内容写入结果文件"""
-        (tmp / path).write_text(content, encoding="utf-8")
+        """把内容写入结果文件（相对路径；越界/绝对路径/.. 会被拒绝）"""
+        try:
+            p = resolve_under(tmp, path)   # MA-9：路径包含校验（模型可控参数）
+        except ValueError as e:
+            return f"[拒绝] {e}"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(content, encoding="utf-8")
         return f"已写入 {path}（{len(content)} 字符）"
 
     return ToolRegistry([search, calc, write_file])

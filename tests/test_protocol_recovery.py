@@ -16,14 +16,19 @@ from miniagent.core import (
     _unbacked_write_claims,
     AgentEvent,
 )
+from miniagent.tools import resolve_under
 from tests.conftest import react_final, react_step
 
 
 def fs_registry(tmp_path):
     @tool
     def write_file(path: str, content: str) -> str:
-        """把内容写入结果文件"""
-        p = tmp_path / path
+        """把内容写入结果文件（相对路径；越界/绝对路径/.. 会被拒绝——MA-9 同款守卫）"""
+        try:
+            p = resolve_under(tmp_path, path)
+        except ValueError as e:
+            return f"[拒绝] {e}"
+        p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(content, encoding="utf-8")
         return f"已写入 {path}（{len(content)} 字符）"
 
