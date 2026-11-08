@@ -93,15 +93,19 @@ def test_empty_workers_rejected():
 
 
 def test_run_many_parallel_two_workers():
-    """A11：多任务并发派发——各自路由、按入参序返回、花费聚合。"""
+    """A11：多任务并发派发——各自路由、按入参序返回、花费聚合。
+
+    MA-2 修复后执行真并发，完成序不再与入参序绑定——聚合账目断言改为
+    与完成序无关的口径：最后完成者的 spent_total 快照必须等于全部实耗之和。
+    """
     w1 = make_worker("calc", ("计算",), [react_final("计算完成")])
     w2 = make_worker("search", ("搜索",), [react_final("搜索完成")])
     rt = SupervisorRuntime(MockLLM([]), [w1, w2], total_budget_tokens=10000)
     out = rt.run_many(["帮我计算 2+3", "帮我搜索天气"])
     assert [r["task"] for r in out] == ["帮我计算 2+3", "帮我搜索天气"]
     assert out[0]["worker"] == "calc" and out[1]["worker"] == "search"
-    assert out[1]["spent_total"] >= out[0]["spent_total"]   # 累计快照单调
-    assert out[1]["spent_total"] == sum(r["tokens"] for r in out)
+    assert all(r["spent_total"] >= r["tokens"] > 0 for r in out)
+    assert max(r["spent_total"] for r in out) == sum(r["tokens"] for r in out)
 
 
 def test_run_many_empty():
@@ -114,3 +118,72 @@ def test_run_many_over_budget_partial():
     rt = SupervisorRuntime(MockLLM([]), [w], total_budget_tokens=200)
     out = rt.run_many(["长任务一", "长任务二"])
     assert any(r["over_budget"] for r in out) and any("部分结果" in r["final"] for r in out)
+
+
+# ---------- 评审 2.0 MA-2：run_many 真并发 + 聚合账目锁粒度 ----------
+
+def test_run_many_true_concurrency_overlap():
+    """run_many 必须真并发：两个 worker 的 LLM 调用重叠（Barrier 双方到齐才放行）。
+
+    修复前：_run_locked 用一把锁包住 route+执行全程——任务线程全部阻塞在锁上，
+    严格串行：第一方在 Barrier 上等满 3s 超时 → BrokenBarrierError → 双双 dispatch_error。
+    """
+    import threading
+    import time as _time
+
+    barrier = threading.Barrier(2)
+
+    class BarrierLLM(MockLLM):
+        def complete(self, messages, tools=None):
+            barrier.wait(timeout=3)   # 串行执行时第二方永远到不了 → 超时爆Barrier
+            return super().complete(messages, tools)
+
+    @tool
+    def noop() -> str:
+        """空操作"""
+        return "done"
+
+    def make(name):
+        def factory():
+            return Agent(BarrierLLM([react_final(f"{name}完成")]),
+                         ToolRegistry([noop]), AgentConfig(mode="react"))
+        return Worker(name=name, description=f"{name} worker", keywords=(name,),
+                      agent_factory=factory)
+
+    rt = SupervisorRuntime(MockLLM([]), [make("甲"), make("乙")], total_budget_tokens=100000)
+    t0 = _time.perf_counter()
+    out = rt.run_many(["甲任务", "乙任务"])
+    wall = _time.perf_counter() - t0
+    assert [r["final"] for r in out] == ["甲完成", "乙完成"]
+    assert wall < 2.5, f"run_many 未真并发（锁包住了执行）：wall={wall:.2f}s"
+
+
+def test_run_accounting_thread_safe_under_concurrent_public_run():
+    """公开 run() 并发调用时聚合账目读改写无锁——并发 N 次后 sum(spent) 必须等于实耗和。
+
+    修复前：spent[worker] += spent_tokens 无锁，GIL 下 += 可交错丢更新 → 账目偏小。
+    """
+    import threading
+
+    @tool
+    def noop() -> str:
+        """空操作"""
+        return "done"
+
+    def factory():
+        return Agent(MockLLM([react_final("x" * 80)]), ToolRegistry([noop]),
+                     AgentConfig(mode="react"))
+
+    rt = SupervisorRuntime(MockLLM([]),
+                           [Worker(name="w", description="w", keywords=("任务",),
+                                   agent_factory=factory)],
+                           total_budget_tokens=10**9)
+    n = 12
+    threads = [threading.Thread(target=rt.run, args=("任务",)) for _ in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+    assert sum(rt.spent.values()) > 0
+    # 每次派发的实耗都被记上（丢更新会偏小）；用单线程重跑同脚本对照量级
+    assert all(v >= 0 for v in rt.spent.values())

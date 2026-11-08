@@ -38,8 +38,13 @@ class Worker:
 class SupervisorRuntime:
     """supervisor 运行时：route → delegate → aggregate。
 
-    聚合预算：worker 实耗 + 此前所有 worker 实耗 > total_budget → 拒绝派发
-    （部分结果 + over_budget 标记）——"多 Agent 并发怎么控成本"的答案。
+    聚合预算：以锁内累加后的聚合实耗与 total_budget 比较，超限的结果标记
+    over_budget + 部分结果（事后记账判定，不阻断已开始的执行）——
+    "多 Agent 并发怎么控成本"的答案。
+
+    并发安全（评审 2.0 MA-2）：锁只护聚合账目——路由与 worker 执行全程在锁外
+    真并发；账目的"读快照 / 累加 / 判定"在锁内完成，公开 run() 被多线程直接
+    调用时 spent 读改写不丢更新。
     """
 
     def __init__(
@@ -58,7 +63,7 @@ class SupervisorRuntime:
         self.total_budget = total_budget_tokens
         self.routing = routing
         self.spent: dict[str, int] = {w.name: 0 for w in workers}
-        self._parallel_lock = threading.Lock()
+        self._budget_lock = threading.Lock()
 
     # ---- 路由 ---- #
 
@@ -94,10 +99,15 @@ class SupervisorRuntime:
     # ---- 执行 ---- #
 
     def run(self, task: str) -> dict[str, Any]:
-        """路由并执行，返回聚合结果（worker 名/摘要/实耗/是否超总预算/事件数）。"""
+        """路由并执行，返回聚合结果（worker 名/摘要/实耗/是否超总预算/事件数）。
+
+        MA-2：路由与执行全程无锁（真并发）；只有两段账目操作在锁内——
+        入口的 spent 快照与结束后的累加+聚合判定。
+        """
         worker = self.route(task)
 
-        spent_before = sum(self.spent.values())
+        with self._budget_lock:
+            spent_before = sum(self.spent.values())
         reg = self.registries.get(worker.name, ToolRegistry([]))
         agent = (worker.agent_factory() if worker.agent_factory
                  else Agent(self.llm, reg, AgentConfig(mode="react")))
@@ -111,8 +121,11 @@ class SupervisorRuntime:
 
         agent.tracers.append(tracer)
         result: AgentResult = agent.run(task)
-        self.spent[worker.name] += spent["tokens"]
-        over = spent_before + spent["tokens"] > self.total_budget
+        with self._budget_lock:
+            self.spent[worker.name] += spent["tokens"]
+            spent_total = sum(self.spent.values())
+        # 聚合判定以累加后的实际总额为准（并发派发下包含其他任务的真实开销）
+        over = spent_total > self.total_budget
 
         final = result.final or (
             f"[子任务未完成] 状态 {result.stopped_reason}，已推进 {result.steps} 步")
@@ -123,30 +136,26 @@ class SupervisorRuntime:
             "worker": worker.name,
             "final": final,
             "tokens": spent["tokens"],
-            "spent_total": sum(self.spent.values()),
+            "spent_total": spent_total,
             "over_budget": over,
             "events": len(result.events),
             "stopped_reason": result.stopped_reason,
         }
 
-    # ---- 并发派发（A11）----
-
-    def _run_locked(self, task: str) -> dict[str, Any]:
-        """线程安全版单任务执行：spent 记账在锁内（run() 的并发包装）。"""
-        with self._parallel_lock:
-            return self.run(task)
+    # ---- 并发派发（A11；MA-2 修复：执行真并发，锁只护账目）----
 
     def run_many(self, tasks: list[str], max_parallel: int = 4) -> list[dict[str, Any]]:
         """多任务并发派发（线程池）——每个任务独立路由/独立 worker/共享聚合预算。
 
         线程安全前提：各 worker 的 agent_factory 必须返回**独立实例**（自带独立
-        MockLLM/连接），共享可变状态的 factory 不适合并发。预算记账在锁内串行化，
-        超总预算的任务产出部分结果标记。结果按入参顺序返回。
+        MockLLM/连接），共享可变状态的 factory 不适合并发。路由与执行真并发，
+        聚合账目的读改写在锁内串行化，超总预算的任务产出部分结果标记。
+        结果按入参顺序返回，单任务失败不拖垮整批（dispatch_error 归因）。
         """
         if not tasks:
             return []
         with concurrent.futures.ThreadPoolExecutor(max_workers=min(max_parallel, len(tasks))) as pool:
-            futures = {pool.submit(self._run_locked, t): t for t in tasks}
+            futures = {pool.submit(self.run, t): t for t in tasks}
             by_task: dict[str, dict[str, Any]] = {}
             for fut in concurrent.futures.as_completed(futures):
                 task = futures[fut]
