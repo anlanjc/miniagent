@@ -103,7 +103,7 @@ def create_app(
             )
         run_id = uuid.uuid4().hex[:12]
         loop = asyncio.get_running_loop()
-        aq: "asyncio.Queue[tuple[str, Any]]" = asyncio.Queue()
+        aq: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
         events: list[AgentEvent] = []
         cancelled = threading.Event()
 

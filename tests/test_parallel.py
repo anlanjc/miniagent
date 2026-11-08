@@ -2,6 +2,7 @@
 
 用真实线程 sleep 验证三件事：并发加速、信号量上限、单工具超时不拖垮整批。
 """
+import asyncio
 import json
 import threading
 import time
@@ -9,8 +10,6 @@ import time
 from miniagent import Agent, AgentConfig, LLMResponse, MockLLM, ToolCallReq, ToolRegistry, tool
 from miniagent.guard import GuardConfig
 from miniagent.parallel import ParallelToolConfig, execute_tools_async
-
-import asyncio
 
 
 def fc_multi(calls: list[tuple[str, dict]]) -> LLMResponse:
@@ -182,7 +181,7 @@ def test_agent_parallel_timeout_passes_through_wall_clock():
     才结束，asyncio.run 收尾 join 拖到≈1s；修复后内层 0.3s 即抛 ToolError，
     墙钟回到超时本身量级。
     """
-    from miniagent import Agent, AgentConfig, LLMResponse, ToolCallReq, ToolRegistry, tool
+    from miniagent import Agent, AgentConfig, LLMResponse, ToolRegistry, tool
 
     @tool
     def slow() -> str:

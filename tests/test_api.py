@@ -251,8 +251,6 @@ def test_disconnected_run_still_recorded():
 
 def test_crashed_run_recorded_even_when_disconnected():
     """worker 崩溃（非 LLMError 异常）且客户端已断开：错误记录仍须落册留事件。"""
-    import threading
-
     class BoomSecondLLM(MockLLM):
         def complete(self, messages, tools=None):
             if len(self._script) == 1:      # 第二次调用时炸（非 LLMError）

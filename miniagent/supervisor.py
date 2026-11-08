@@ -106,8 +106,6 @@ class SupervisorRuntime:
         """
         worker = self.route(task)
 
-        with self._budget_lock:
-            spent_before = sum(self.spent.values())
         reg = self.registries.get(worker.name, ToolRegistry([]))
         agent = (worker.agent_factory() if worker.agent_factory
                  else Agent(self.llm, reg, AgentConfig(mode="react")))

@@ -39,7 +39,7 @@ sys.path.insert(0, str(PROJ))
 
 from miniagent import Agent, AgentConfig, OpenAICompatibleLLM, ToolRegistry, tool  # noqa: E402
 from miniagent.guard import GuardConfig  # noqa: E402
-from miniagent.tools import resolve_under  # noqa: E402
+from miniagent.tools import resolve_under
 
 TOKEN_BUDGET = 24000            # 每任务 token 总预算（in+out）
 CAP_YUAN = 2.0                  # 本评测累计花费上限（保守估算口径）
