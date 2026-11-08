@@ -268,3 +268,50 @@ def test_fc_mode_mirror_unchanged(registry):
     assert result.final == "3"
     assistants = _assistant_contents(llm.calls[1])
     assert len(assistants) == 1 and '"tool_calls"' in assistants[0]
+
+
+# ---------- 评审 2.0 MA-5：并行超时观察值不得充当写后校验凭证 ----------
+
+def test_parallel_timeout_observation_is_not_write_evidence(tmp_path):
+    """并行批内 write 超时 → 观察值按失败前缀归一；final 声称写入必须被拦截。
+
+    修复前：并行路径超时产出「[工具超时] …」且 event_type 仍为 observation，
+    _unbacked_write_claims 只排除「[工具错误]/[权限拒绝]」→ 超时被误判为成功凭证，
+    final 的幻觉写入被静默放行（串行同场景则为「[工具错误]…执行超时」，结论分叉）。
+    """
+    import time as _time
+
+    from miniagent import AgentConfig
+    from miniagent.parallel import ParallelToolConfig
+
+    @tool
+    def slow_write(path: str, content: str) -> str:
+        """很慢的写入（超时场景）"""
+        _time.sleep(1.0)
+        (tmp_path / path).write_text(content, encoding="utf-8")
+        return f"已写入 {path}"
+
+    @tool
+    def fast() -> str:
+        """很快的工具"""
+        return "ok"
+
+    llm = MockLLM([
+        LLMResponse(tool_calls=[
+            ToolCallReq("slow_write", {"path": "x.txt", "content": "1"}),
+            ToolCallReq("fast", {}),
+        ]),
+        LLMResponse(content="已写入 x.txt，任务完成。"),   # 幻觉声称（写入实际超时）
+        LLMResponse(content="如实说明：写入超时未完成。"),
+    ])
+    cfg = AgentConfig(mode="fc", parallel_tools=ParallelToolConfig(timeout=0.3))
+    result = Agent(llm, ToolRegistry([slow_write, fast]), cfg).run("写文件")
+
+    # 超时观察值归一为失败前缀（串/并行凭证判据一致）
+    timeout_obs = [e.payload for e in result.events
+                   if e.type == "observation" and "超时" in e.payload]
+    assert timeout_obs and timeout_obs[0].startswith("[工具错误]")
+    # 幻觉声称被写后校验拦截，final 是如实的第二版
+    assert "如实说明" in (result.final or "")
+    rec = recovery_events(result)
+    assert len(rec) == 1 and "写后校验拦截" in rec[0].payload

@@ -20,7 +20,7 @@ from typing import Callable
 from .context import ContextConfig, compress_messages
 from .guard import GuardConfig, LoopGuard, MaxStepsExceeded, cap_tool_result
 from .llm import LLMError, LLMProvider, ToolCallReq
-from .parallel import ParallelToolConfig, execute_tools_async
+from .parallel import ParallelToolConfig, ToolOutcome, execute_tools_async
 from .tools import ToolError, ToolRegistry
 
 REACT_SYSTEM = """你是通过工具解决问题的 Agent。严格按以下格式之一回复：
@@ -178,6 +178,24 @@ def _parse_react(text: str) -> tuple[str | None, ToolCallReq | None]:
         if req is not None:
             return None, req
     return None, None
+
+
+def _normalize_outcome(oc: ToolOutcome) -> tuple[str, str]:
+    """MA-5（评审 2.0）：失败观察值（工具错误/并行超时）在发射前归一为 [工具错误] 前缀。
+
+    写后校验（_unbacked_write_claims）的成功凭证判据只认前缀表——并行路径的超时
+    占位若以「[工具超时] …」原样发射且 event_type 仍为 observation，会被误判为
+    成功凭证，final 的幻觉写入被静默放行（串行同场景是「[工具错误]…执行超时」，
+    串/并行结论分叉）。归一后串/并行凭证判据一致。
+    """
+    if oc.event_type == "observation" and (oc.timed_out or oc.error is not None):
+        body = oc.observation
+        for prefix in ("[工具超时]", "[工具错误]"):
+            if body.startswith(prefix):
+                body = body[len(prefix):].lstrip()
+                break
+        return (f"[工具错误] {body}" if body else "[工具错误]"), "observation"
+    return oc.observation, oc.event_type
 
 
 def _unbacked_write_claims(final: str, events: list[AgentEvent]) -> list[str]:
@@ -457,7 +475,8 @@ class Agent:
                     # 消息史不再"教"模型 FC 格式（串扰的深层根因）
                     messages.append({"role": "assistant", "content": mirror_text})
                 for req, oc in zip(batch, outcomes):
-                    self._emit(events, oc.event_type, oc.observation, step, messages)
+                    obs, etype = _normalize_outcome(oc)
+                    self._emit(events, etype, obs, step, messages)
                     if cfg.mode != "react":
                         messages.append({
                             "role": "assistant",
@@ -467,7 +486,7 @@ class Agent:
                                 ensure_ascii=False),
                         })
                     messages.append({"role": "user",
-                                     "content": f"Observation: {oc.observation}{recovery_note or ''}"})
+                                     "content": f"Observation: {obs}{recovery_note or ''}"})
             elif cfg.mode == "react":
                 messages.append({"role": "assistant", "content": mirror_text})
                 for req in batch:
