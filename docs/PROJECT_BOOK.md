@@ -2,6 +2,7 @@
 
 > 配套：[README](../README.md)（架构图+评测数字）｜[TAKEOVER](TAKEOVER.md)（重写清单与实验）｜[evals/run_eval.py](../evals/run_eval.py)（三条件对照评测）
 > 本书的行号引用以当前代码为准（核心锚点已逐一核对）。
+> **快照日期：2026-11-09**（评审 2.0 MA-1~MA-10 修复批后同步：真流式/并行执行/supervisor/记忆/权限均已交付；测试总数 142 以实跑为准，分项见 [EVIDENCE.md](../EVIDENCE.md)）。
 
 ---
 
@@ -13,7 +14,7 @@
 
 **组合叙事**：检索增强（policy-compass）→ 工具编排（askbi）→ **底层引擎（本仓库）** → 评测量化（agenteval）→ 认知记忆（memomind）。miniagent 让你从"框架使用者"升级为"知道框架底下是什么的人"。
 
-**简历一句话版**：不依赖任何 Agent 框架自研 Agent Runtime（86 项测试）：双模式循环、@tool 自动 schema、滚动摘要压缩+信息保留检查（对照实验压缩 12/12 vs 硬截断 10/12）、checkpoint 恢复、死循环三道闸、子 Agent 独立预算委派；另有三个原创扩展（长期记忆集成/权限分级+动态判级/supervisor 拓扑，见 docs/ 各 ADR）。
+**简历一句话版**：不依赖任何 Agent 框架自研 Agent Runtime（142 项测试，实跑口径）：双模式循环、@tool 自动 schema、滚动摘要压缩+信息保留检查（对照实验压缩 12/12 vs 硬截断 10/12）、checkpoint 恢复、死循环三道闸、子 Agent 独立预算硬熔断委派；另有三个原创扩展（长期记忆集成/权限分级+动态判级/supervisor 拓扑，见 docs/ 各 ADR）。
 
 ---
 
@@ -29,7 +30,7 @@
 | 压缩对照组 | `allow_compression=False` 硬截断模式（context.py:63 内分支） | 让"压缩 vs 截断"成为同一代码路径的 A/B 对照，评测才有说服力 | 只实现压缩不实现对照（数字就无从谈起） |
 | checkpoint | SQLite 单表 (run_id, step)→state JSON（memory.py:9） | 每步快照、按 step 取最新即恢复点；语义透明 | LangGraph checkpointer（serde 生态强但黑盒）、纯 JSON 文件（无 run 索引） |
 | 工具执行隔离 | 线程池 + `future.result(timeout)` + `shutdown(wait=False, cancel_futures=True)`（tools.py:66 invoke） | 简单可靠；**诚实边界：线程无法强杀，只能放弃等待** | asyncio（工具都是同步函数，收益为零）、子进程沙箱（重，列为扩展） |
-| 服务层 | FastAPI SSE 回放（api.py） | 事件先攒后放，语义正确可测；真·边跑边推列为扩展 | WebSocket（单向流式用不上） |
+| 服务层 | FastAPI SSE 真流式（api.py，ADR-5 队列驱动；评审 2.0 MA-4 升级 async 生成器 + 并发信号量 429 背压 + 记录 LRU/TTL） | tracer 发生即推，首事件先于 Agent 结束到达；慢流不占线程池 token | WebSocket（单向流式用不上） |
 
 **额度限制下的显式取舍声明**：无 embedding 配额 → 记忆/检索类实验全部用词面/图方法（在 memomind 详述）；本项目 token 估算不用真 tokenizer → 压缩阈值是"量级正确"而非"精确计费"。
 
@@ -125,9 +126,9 @@ sequenceDiagram
 **自测题**：① 事件里 dropped_keys 非空时上层能做什么？② 为什么硬截断模式 event.summarized_count=0？
 
 ### 第 6 步：guard.py + swarm.py
-swarm.py 只有 67 行，但回答了"递归不挤爆 token"的完整三机制。
+swarm.py 回答了"递归不挤爆 token"的完整机制：独立上下文 + 硬熔断（MA-8：GuardConfig.max_total_tokens 接线）+ 摘要回传 + 防自委派（子注册表剔除 delegate_subtask）。
 **动手**：`python examples/demo_swarm.py`，观察子 Agent 报告头部的预算账目。
-**自测题**：① 预算统计的是事件 payload 的 token——这个口径漏了什么？（LLM 输入！）② 怎么改成含输入侧的完整账目？
+**自测题**：① 预算熔断在哪一层生效（循环顶 vs 报告打标）？为什么前者才是"不挤爆"？② 子 Agent 为什么必须剔除 delegate_subtask？不剔除会怎样？
 
 ### 第 7 步：memory.py + api.py（10 分钟）
 **动手**：`python -m pytest tests/test_swarm_memory.py tests/test_api.py -v`。
@@ -140,7 +141,7 @@ swarm.py 只有 67 行，但回答了"递归不挤爆 token"的完整三机制�
 
 ## 5. 面试讲法与追问防御
 
-**30 秒版**："我自研了一个 1300 行的 Agent 运行时：ReAct 和 Function Calling 双模式走同一条循环，工具 schema 从类型注解自动生成，上下文超预算做滚动摘要压缩并做信息保留检查，外加 checkpoint 续跑、死循环护栏和子 Agent 独立预算。86 项测试，12 任务对照实验证明同预算下压缩 12/12 vs 硬截断 10/12；后续又集成记忆工具、权限分级与 supervisor 拓扑三个扩展（各见 ADR）。"
+**30 秒版**："我自研了一个 1300 行的 Agent 运行时：ReAct 和 Function Calling 双模式走同一条循环，工具 schema 从类型注解自动生成，上下文超预算做滚动摘要压缩并做信息保留检查，外加 checkpoint 续跑、死循环护栏和子 Agent 独立预算硬熔断。142 项测试（实跑口径），12 任务对照实验证明同预算下压缩 12/12 vs 硬截断 10/12；另有记忆工具、权限分级与 supervisor 拓扑三个扩展（各见 ADR）。"
 
 **3 分钟版**：README §面试六连答逐条展开，先 Harness 定义 → 压缩方案+数字 → 子 Agent 三机制 → 死循环三道闸 → 双模式取舍 → 归因方法。
 
@@ -148,13 +149,14 @@ swarm.py 只有 67 行，但回答了"递归不挤爆 token"的完整三机制�
 1. **"为什么不用 LangGraph？"** → 不是替代是理解：LangGraph 留在两个主项目用（复杂编排需要生态）；本项目要的是行为可预测可审计（300 行看得见每个分支）。给 README §取舍表。
 2. **"你的压缩评测是 mock 的，真实模型会这样吗？"** → 诚实分层：确定性环境验证的是策略有效性（保留检查机制），真实模型的摘要质量需要配 key 复测——provider 可注入，框架不动。
 3. **"token 估算不准怎么办？"** → 承认粗估（CJK 1/字 ASCII 4/字符），边界是量级正确；精确计费接 tiktoken 是增强不是重构。
-4. **"子 Agent 预算统计漏了 LLM 输入侧？"** → 是的，当前口径是事件 payload——这正是"下一版要修的债"（见 §6），能自己指出比被指出强。
-5. **"多工具并发执行呢？"** → 当前按请求顺序执行；并行化是显式扩展项（工具是同步函数，需要线程池编排或 asyncio 化）。
+4. **"子 Agent 预算统计漏了 LLM 输入侧？"** → 两层都已补齐（评审 2.0 MA-8）：swarm 子 Agent 注入 GuardConfig(max_total_tokens=budget)——循环顶按真实 tokens_in/out 硬熔断，超预算返回部分结果而不是继续烧；事件 payload 口径保留在报告头作展示账目。
+5. **"多工具并发执行呢？"** → 已交付（ADR-8）：fc 批内 asyncio.gather + 信号量 + 单工具超时隔离（AgentConfig.parallel_tools，默认关闭零行为变化）；评审 2.0 MA-1 修复超时墙钟（专用线程池 + 超时透传内层 invoke——即弃即走在墙钟上成立）。
 
 ---
 
 ## 6. 边界与演进（诚实声明）
 
-- 工具超时=放弃等待非强杀（Python 线程限制）；fc 消息回填是简化 Observation 约定；token 估算为粗估；SSE 为跑完回放非真流式；子 Agent 预算口径不含 LLM 输入侧。
-- **下一版三条**：①fc 消息回填改严格 role:"tool" 协议 ②/agent/run 改真流式（队列驱动）③子 Agent 预算接入完整 token 账目。
-- 原创扩展候选（接手后做）：多 Agent 协作拓扑（supervisor）、接入 memomind 当记忆层、工具权限分级——详见 [TAKEOVER.md](TAKEOVER.md) §3。
+- 工具超时=放弃等待非强杀（Python 线程限制）；fc 消息回填是简化 Observation 约定；token 估算为粗估；子 Agent 熔断按真实 token 账目（MA-8 已接线）。
+- **原"下一版三条"进度**：②/agent/run 改真流式 ✅（ADR-5 队列驱动，2026-10-28）；③子 Agent 预算接入完整 token 账目并硬熔断 ✅（MA-8，2026-11-09）；仅剩 ①fc 消息回填改严格 role:"tool" 协议（现约定对 OpenAI 兼容端点有效，列为兼容性增强）。
+- **原创扩展已全部交付**：多 Agent 协作拓扑（supervisor.py）✅、接入 memomind 当记忆层（memory_tool.py）✅、工具权限分级+人工确认（permissions.py）✅——接手后的新候选见 [TAKEOVER.md](TAKEOVER.md) §3。
+- **评审 2.0 修复批（2026-11-09，MA-1~MA-10）**：并行超时墙钟（MA-1）、supervisor 真并发+账目锁（MA-2）、记忆跨实例串行化（MA-3）、SSE async 生成器+背压+记录 LRU（MA-4）、超时观察值凭证归一（MA-5）、协议解析异常收敛 LLMError（MA-6）、压缩收敛+memo+开销入账（MA-7）、子 Agent 熔断+防自委派（MA-8）、评测路径包含校验（MA-9）、运行记录不丢+404 契约（MA-10）——逐条教学讲解见 [fix_explainer_2026-11-09.md](fix_explainer_2026-11-09.md)。

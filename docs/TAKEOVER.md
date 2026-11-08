@@ -22,11 +22,17 @@
 4. **保留检查的敏感性**：把 check_preserved 的关键词换成同义词（"高度"vs"海拔"），观察误报——理解关键词检查的局限，思考 embedding 相似度怎么补。
 5. **真模型冒烟**：配 DashScope key 跑 examples/real_smoke.py，对比 MockLLM 路径，记录真实模型在 react 协议上的格式违反率（纠错重试触发了几次）。
 
-## 3. 原创扩展（三选一，写进简历）
+## 3. 原创扩展（快照 2026-11-09：E1/E2/E3 已全部交付——以下为交付实录与接手后的新候选）
 
-- **E1 多 Agent 协作拓扑**：supervisor 模式——父 Agent 维护 worker 注册表按能力路由；验收：新增测试 + 一条评测维度。
-- **E2 与 memomind 打通**：给 Agent 挂长期记忆工具（读同工作区 memomind/），实现"跨会话记住用户偏好"；验收：跨会话测试用例。
-- **E3 工具权限系统**：工具分级（只读/写入/危险），危险工具需二次确认事件；验收：权限测试 + API 展示。
+> 状态同步（评审 2.0 MA-11）：本节原为"三选一候选"，三项均已实现并有 ADR 与测试钉住，直接写进简历即可。
+
+- **E1 多 Agent 协作拓扑 ✅ 已交付**：supervisor.py（中心路由 + 能力化 worker + 聚合预算 + run_many 并发派发，锁只护账目）；论证见 [supervisor_adr.md](supervisor_adr.md)，测试 14 项。
+- **E2 与 memomind 打通 ✅ 已交付**：memory_tool.py（remember/recall 挂长期记忆，跨会话 demo examples/demo_memory.py，缺依赖优雅降级）；论证见 [memory_adr.md](memory_adr.md)，测试 11 项。
+- **E3 工具权限系统 ✅ 已交付**：permissions.py（只读/写入/危险三级 + DynamicRule 动态判级 + 人工确认通道 + 审计留痕）；论证见 [permissions_adr.md](permissions_adr.md)，测试 13 项。
+- **接手后的新候选**（三选一）：
+  - **N1 fc 消息回填改严格 role:"tool" 协议**（PROJECT_BOOK §6 唯一遗留项）：验收 = fc 模式回归全绿 + 真模型冒烟；
+  - **N2 SSE 断连的深度治理**：runs 记录持久化到 SQLite（重启可查）+ 断连取消的端到端测试；验收 = 重启后 GET /runs 仍可读；
+  - **N3 工具执行子进程沙箱**：把 ADR-4 的"放弃等待"升级为可强杀（子进程隔离）；验收 = 超时工具的墙钟断言 + 资源回收验证。
 
 ## 4. 讲述脚本（3 分钟版）
 

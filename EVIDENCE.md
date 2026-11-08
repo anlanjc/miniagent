@@ -90,3 +90,24 @@ cd miniagent
   全量 **115 绿**；会话累计 est ¥0.89 ≤¥1。留档 real_batch_probe_mirror.json + ADR-9 补记。
 - **产物**：evals/real_batch_report.md 修复前后对比节+镜像加固节、real_batch_results_prefix.json
   （基线留档）、real_batch_probe6.json / real_batch_probe_mirror.json（探针明细）、docs/adr.md ADR-9+补记。
+
+## 8. 对抗性评审 2.0 修复批（S9-MA 会话 2026-11-09）
+
+- **范围**：review_report_2.md 的 miniagent 条目 MA-1~MA-10（代码）+ MA-11/MA-12（文档），
+  10 笔独立 commit（先复现跑红再修绿，基线 115 passed → 修复后 **142 passed**，零新增依赖）。
+- **代码修复**：MA-1 并行超时墙钟（专用线程池+超时透传）、MA-2 supervisor 真并发+账目锁、
+  MA-3 记忆操作锁按 db_path 共享（跨 MemoChat 实例互斥）、MA-4 SSE async 生成器+信号量 429
+  背压+记录 LRU/TTL+断连协作式取消、MA-5 超时观察值归一 [工具错误] 前缀（写后校验凭证
+  串/并行一致）、MA-6 协议解析异常收敛 LLMError、MA-7 压缩收敛保证+摘要指纹 memo+开销入
+  预算账、MA-8 子 Agent 预算硬熔断+防自委派、MA-9 resolve_under 路径包含守卫接入三处
+  write_file、MA-10 运行记账移入 worker+占位 running+未知 run 404。
+- **mock 评测复跑口径**（run_eval.py，冻结产物不落盘重写）：A 12/12（23,150，ADR-9 镜像
+  改造后的存档口径）、B 12/12（主循环 11,629 / 摘要 3,871——memo 消灭重复摘要，修复前同
+  条件摘要 8,718）、C 10/12（11,274）；**结论不变：压缩 12/12 vs 硬截断 10/12**。
+- **文档修正**：README 测试数四处口径统一 142（badge/快速开始/目录树/两个扩展节）；
+  PROJECT_BOOK 加快照日期、"真流式/并行/supervisor/记忆/权限"从扩展项改已完成、测试数
+  86→142；TAKEOVER §3 改交付实录+新候选 N1~N3。
+- **诚实边界**：MA-3 的重复落库在当前 memomind 侧已被 MM-5 修复部分吸收（单个 MemoChat
+  实例内有写锁）；miniagent 层的缺口在**跨实例**（每次 make_memory_tools 新建实例），
+  红绿演示以跨实例并发 + TOCTOU 窗口放大完成（红：target_role 落 2 行；绿：1 行）。
+- **逐条讲解**：docs/fix_explainer_2026-11-09.md（现象/根因/修法/回归/面试讲法/关联八股）。
