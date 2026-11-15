@@ -27,7 +27,7 @@
 > 状态同步（评审 2.0 MA-11）：本节原为"三选一候选"，三项均已实现并有 ADR 与测试钉住，直接写进简历即可。
 
 - **E1 多 Agent 协作拓扑 ✅ 已交付**：supervisor.py（中心路由 + 能力化 worker + 聚合预算 + run_many 并发派发，锁只护账目）；论证见 [supervisor_adr.md](supervisor_adr.md)，测试 14 项。
-- **E2 与 memomind 打通 ✅ 已交付**：memory_tool.py（remember/recall 挂长期记忆，跨会话 demo examples/demo_memory.py，缺依赖优雅降级）；论证见 [memory_adr.md](memory_adr.md)，测试 11 项。
+- **E2 与 memomind 打通 ✅ 已交付**：memory_tool.py（remember/recall 挂长期记忆，跨会话 demo examples/demo_memory.py，缺依赖优雅降级）；论证见 [memory_adr.md](memory_adr.md)，测试 11 项。CI 口径（评审 4.0 MINI-3）：ci.yml 自动 checkout memomind 姊妹仓到 `parents[2]/memomind`（workspace 旁路），11 项集成测试在 CI 真跑；独立环境缺姊妹仓时 test_memory_tool.py 整模块 skip（模块级守卫兜底，不误红）。
 - **E3 工具权限系统 ✅ 已交付**：permissions.py（只读/写入/危险三级 + DynamicRule 动态判级 + 人工确认通道 + 审计留痕）；论证见 [permissions_adr.md](permissions_adr.md)，测试 13 项。
 - **接手后的新候选**（三选一）：
   - **N1 fc 消息回填改严格 role:"tool" 协议**（PROJECT_BOOK §6 唯一遗留项）：验收 = fc 模式回归全绿 + 真模型冒烟；

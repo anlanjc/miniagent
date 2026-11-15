@@ -8,10 +8,25 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # MINI-3（评审 4.0）：拉取姊妹仓 memomind——test_memory_tool.py 的 11 项
+      # 记忆集成测试经 memory_tool._ensure_memomind_importable 定位
+      # parents[2]/memomind（workspace 上一级），缺它则 CI 必红。
+      # 主方案=在此真跑 11 项；兜底守卫见 tests/test_memory_tool.py 模块级 skip。
+      - name: Checkout memomind（记忆集成测试的姊妹仓）
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/memomind
+          ref: main
+          path: _memomind_src
+          fetch-depth: 1
+      - name: Place memomind beside the repo（memory_tool.py 按 parents[2]/memomind 定位）
+        run: mv _memomind_src ../memomind
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install deps
-        run: pip install -r requirements.txt
+      - name: Install deps（networkx 为 memomind 记忆管线的运行依赖）
+        run: |
+          pip install -r requirements.txt
+          pip install networkx
       - name: Test（全 mock 无网络）
         run: pytest -q

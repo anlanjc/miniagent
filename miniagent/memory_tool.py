@@ -54,7 +54,11 @@ def _ensure_memomind_importable() -> None:
             "找不到 memomind 包：本项目设计为与同工作区的 memomind/ 协同运行。"
             "若在独立环境使用，请先安装 memomind 包本身。")
     inserted = str(candidate)
-    sys.path.insert(0, inserted)
+    # MINI-3（评审 4.0）：append 而非 insert(0)——memomind 仓库自带 tests/ 等与
+    # 宿主同名的顶层目录，插到最前会在"收集期先探测、后收集的测试模块"里把
+    # tests.conftest 等导入劫持到 memomind 仓库（单文件子集运行即炸收集）。
+    # 追加到尾部：宿主 rootdir 的同名顶层包优先，import memomind 仍可解析。
+    sys.path.append(inserted)
     try:
         import memomind  # noqa: F401
     except ImportError as e:
@@ -63,6 +67,20 @@ def _ensure_memomind_importable() -> None:
             "memomind 包已找到但其依赖缺失：请在当前环境安装 "
             "networkx（pip install -i https://pypi.org/simple/ networkx）。"
             f"原始错误：{e}") from e
+
+
+def memomind_available() -> bool:
+    """MINI-3（评审 4.0）：memomind 是否可用——记忆集成测试 skip 守卫的依据。
+
+    主方案是 CI 拉取姊妹仓（ci.yml checkout memomind 到 parents[2]/memomind），
+    11 项集成测试在 CI 真跑；守卫兜底：独立环境/干净 checkout 缺姊妹仓时，
+    test_memory_tool.py 整模块跳过而非误红（badge 与 CI 实际状态口径一致）。
+    """
+    try:
+        _ensure_memomind_importable()
+        return True
+    except MemoryDependencyError:
+        return False
 
 
 _STORE_CACHE: dict[str, object] = {}

@@ -165,7 +165,7 @@ miniagent/
 
 ## 长期记忆集成（miniagent × memomind，原创）
 
-Agent 通过 `remember` / `recall` 两个工具获得跨会话记忆（接入同工作区 memomind 项目：抽取→操作决策→时序图→混合检索→衰减全链路）。跨会话 demo：第一轮自我介绍、第二轮全新会话即可召回——`python examples/demo_memory.py`。10 项集成测试（含冲突消解 supersede 留痕、疑问句守门、缺依赖降级）；依赖方向单向（memomind 对框架零感知），缺失时抛带指引的 MemoryDependencyError。设计决策见 `docs/memory_adr.md`。
+Agent 通过 `remember` / `recall` 两个工具获得跨会话记忆（接入同工作区 memomind 项目：抽取→操作决策→时序图→混合检索→衰减全链路）。跨会话 demo：第一轮自我介绍、第二轮全新会话即可召回——`python examples/demo_memory.py`。10 项集成测试（含冲突消解 supersede 留痕、疑问句守门、缺依赖降级）；依赖方向单向（memomind 对框架零感知），缺失时抛带指引的 MemoryDependencyError。CI 由 ci.yml 自动 checkout memomind 姊妹仓到仓库旁路——11 项集成测试在 CI 真跑；独立环境缺姊妹仓时这批测试整模块自动跳过（pytest 模块级守卫兜底，不误红，评审 4.0 MINI-3）。设计决策见 `docs/memory_adr.md`。
 
 ## 工具权限分级 + 人工确认（原创）
 

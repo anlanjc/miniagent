@@ -4,8 +4,18 @@ import sys
 import pytest
 
 from miniagent import Agent, AgentConfig, MockLLM, ToolRegistry
-from miniagent.memory_tool import MemoryDependencyError, make_memory_tools
+from miniagent.memory_tool import MemoryDependencyError, memomind_available, make_memory_tools
 from tests.conftest import react_final, react_step
+
+# MINI-3（评审 4.0）兜底守卫：干净 checkout / 独立环境缺 memomind 姊妹仓时，
+# 整模块跳过而非 11 连红。主方案是 ci.yml 自动 checkout memomind 到
+# parents[2]/memomind，CI 上这 11 项集成测试真跑。
+if not memomind_available():
+    pytest.skip(
+        "memomind 依赖缺失：记忆集成测试需同工作区 memomind/ 姊妹仓"
+        "（CI 由 ci.yml 自动拉取；独立环境请安装 memomind 或跳过）——MINI-3 守卫",
+        allow_module_level=True,
+    )
 
 
 @pytest.fixture
