@@ -310,3 +310,76 @@ def test_run_record_placeholder_running():
         gate.set()
     body = _poll_run(c2, run_id)
     assert body.get("status") == "completed"
+
+
+# ---------- 评审 4.0 MINI-2：acquire 后、worker 接管前的失败必须归还槽位 ----------
+
+def _startup_client():
+    @tool
+    def add(a: int, b: int) -> str:
+        """两数相加"""
+        return str(a + b)
+
+    app = create_app(MockLLM([react_final("ok")]), ToolRegistry([add]),
+                     AgentConfig(mode="react"))
+    return TestClient(app)
+
+
+def test_agent_construction_failure_releases_slot(monkeypatch):
+    """Agent(...) 构造抛异常：500 + 失败运行记 error + 槽位回收（紧接请求非 429）。
+
+    修复前：acquire 之后、worker finally 之前的异常使槽位永不释放——泄漏累计
+    max_concurrent_agents（默认 8）次后 /agent/run 永久 429，只能重启进程。
+    """
+    import re
+
+    import miniagent.api as api_module
+
+    def boom(*a, **k):
+        raise RuntimeError("模拟 Agent 构造失败")
+
+    monkeypatch.setattr(api_module, "Agent", boom)
+    client = _startup_client()
+
+    r1 = client.post("/agent/run", json={"task": "x"})
+    assert r1.status_code == 500, f"启动失败应 500: {r1.status_code}"
+    m = re.search(r"run ([0-9a-f]{12})", r1.json()["detail"])
+    assert m, f"错误详情缺 run_id: {r1.json()}"
+    rec = client.get(f"/runs/{m.group(1)}").json()
+    assert rec["status"] == "error", f"失败运行未记 error 留痕: {rec}"
+
+    r2 = client.post("/agent/run", json={"task": "y"})
+    assert r2.status_code == 500, \
+        f"槽位未回收（泄漏会让后续请求 429）: {r2.status_code}"
+
+
+def test_thread_start_failure_releases_slot(monkeypatch):
+    """threading.Thread.start() 抛 RuntimeError（线程资源耗尽，文档化行为）：
+    槽位必须回收，/agent/run 不得永久 429。"""
+    import threading as _threading
+    import types
+
+    import miniagent.api as api_module
+
+    class BoomThread:
+        def __init__(self, *a, **k):
+            pass
+
+        def start(self):
+            raise RuntimeError("can't start new thread")
+
+    fake = types.SimpleNamespace(Thread=BoomThread, Event=_threading.Event)
+    # 先建 app（RunRecordStore 初始化要真 threading.Lock），再在请求路径上注入
+    client = _startup_client()
+    monkeypatch.setattr(api_module, "threading", fake)
+
+    r1 = client.post("/agent/run", json={"task": "x"})
+    assert r1.status_code == 500, f"启动失败应 500: {r1.status_code}"
+    r2 = client.post("/agent/run", json={"task": "y"})
+    assert r2.status_code == 500, \
+        f"槽位未回收（泄漏会让后续请求 429）: {r2.status_code}"
+
+    # 注入解除后同一 client 可正常完成一次运行——槽位确实回来了
+    monkeypatch.undo()
+    r3 = client.post("/agent/run", json={"task": "z"})
+    assert r3.status_code == 200, f"槽位回收后正常请求失败: {r3.status_code}"

@@ -132,10 +132,6 @@ def create_app(
             except RuntimeError:
                 pass   # 事件循环已关（客户端与 portal 都没了）：worker 照常收尾
 
-        agent = Agent(CancellableLLM(), registry, config, tracers=[tracer])
-        # MA-10：运行开始即占位——GET /runs/{id} 在运行中即可读到 status=running
-        records.put(run_id, "running", [], None)
-
         def worker():
             try:
                 result = agent.run(req.task, run_id=run_id)
@@ -155,7 +151,23 @@ def create_app(
             finally:
                 agent_slots.release()
 
-        threading.Thread(target=worker, daemon=True, name=f"agent-{run_id}").start()
+        try:
+            agent = Agent(CancellableLLM(), registry, config, tracers=[tracer])
+            # MA-10：运行开始即占位——GET /runs/{id} 在运行中即可读到 status=running
+            records.put(run_id, "running", [], None)
+            threading.Thread(target=worker, daemon=True, name=f"agent-{run_id}").start()
+        except Exception as e:
+            # MINI-2（评审4.0）：acquire 之后、worker 真正接管之前的任何失败
+            # （Agent 构造 / 记录写入 / Thread.start 抛 RuntimeError 等）必须
+            # 归还槽位并记 error 留痕——否则 release 只存在于 worker 的 finally，
+            # 泄漏累计 max_concurrent_agents 次后 /agent/run 永久 429，只能重启
+            # 进程。worker 未启动（start 失败即未运行），此处 release 无双重归还。
+            agent_slots.release()
+            records.put(run_id, "error", [], None)
+            raise HTTPException(
+                status_code=500,
+                detail=f"agent 运行启动失败（槽位已回收，run {run_id} 已记 error）: {e}",
+            ) from e
 
         async def gen():
             try:
