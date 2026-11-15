@@ -152,7 +152,13 @@ miniagent/
 
 - 确定性评测验证的是**链路逻辑与策略正确性**，非真实模型的语义质量；接真模型
   用 `examples/real_smoke.py` 冒烟 + 同一套评测命令复测。
-- 工具执行超时是"放弃等待"而非杀死线程（Python 线程不可强杀）。
+- 工具执行超时是"放弃等待"而非杀死线程（Python 线程不可强杀）。超时来源已可配
+  （评审 4.0 MINI-1）：串行路径走 `AgentConfig.tool_timeout`（缺省 30s）+
+  `tool_timeouts` 按工具名覆盖；`delegate_subtask` 一次调用 = 子 Agent 完整多步
+  循环，注册时应采用 `swarm.delegate_tool_timeouts()` 推荐值（300s），否则真模型
+  下几乎必然超时。**已知边界**：超时被放弃的线程（含子 Agent 孤儿循环）无协作式
+  取消钩子，会自然跑完、结果被丢弃、token 继续消耗——烧钱幅度由子 Agent
+  `budget_tokens` 熔断兜底（子预算上限 1500），协作式取消列为 TAKEOVER 扩展项。
 - checkpoint 恢复按"快照重放上下文"实现，不承诺跨版本 schema 兼容。
 - fc 模式的消息回填用简化的 Observation 文本约定（对 OpenAI 兼容端点有效），
   严格的 role:"tool" 协议列为 TAKEOVER 扩展项。

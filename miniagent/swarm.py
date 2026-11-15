@@ -9,6 +9,13 @@
 4. 委派树最多一层：子 Agent 的工具集中**剔除 delegate_subtask**——宿主即使把
    delegate 工具注册进子层可见的 registry，子 Agent 也无法自委派（防逐层树状
    膨胀到费用失控）。
+
+MINI-1（评审 4.0）：delegate_subtask 一次调用 = 子 Agent 完整多步循环，串行路径
+若用缺省 30s 工具超时则真模型下必然超时。宿主注册 delegate 工具时应用推荐覆盖：
+`AgentConfig(tool_timeouts=delegate_tool_timeouts())`（DEFAULT_DELEGATE_TIMEOUT=300s，
+容纳 max_steps=6 子循环；按需可调）。注意：超时被放弃的子 Agent 线程无法强杀、
+会自然跑完（无协作式取消钩子，结果被丢弃）——烧钱幅度由 budget_tokens 熔断兜底，
+见 tools.py invoke 注记与 README「边界与已知限制」。
 """
 from __future__ import annotations
 
@@ -19,6 +26,21 @@ from .llm import LLMProvider, estimate_tokens
 from .tools import Tool, ToolRegistry, tool as tool_decorator
 
 DELEGATE_TOOL_NAME = "delegate_subtask"
+
+# MINI-1：delegate 的推荐工具超时缺省。子 Agent 默认 max_steps=6，每次 LLM 往返
+# 在真实 provider 下可达数十秒（httpx 超时 120s），30s 串行缺省几乎必然超时；
+# 300s 足够子循环正常完成，宿主可经 delegate_tool_timeouts(timeout=...) 调整。
+DEFAULT_DELEGATE_TIMEOUT = 300.0
+
+
+def delegate_tool_timeouts(timeout: float = DEFAULT_DELEGATE_TIMEOUT) -> dict[str, float]:
+    """构造 AgentConfig.tool_timeouts 的推荐覆盖项（MINI-1）。
+
+    用法：`Agent(tool_llm, ToolRegistry([subagent_tool]),
+    AgentConfig(tool_timeouts=delegate_tool_timeouts()))`——delegate_subtask
+    拿到 300s 工具超时，其余工具保持 AgentConfig.tool_timeout 缺省 30s。
+    """
+    return {DELEGATE_TOOL_NAME: timeout}
 
 
 def make_subagent_tool(

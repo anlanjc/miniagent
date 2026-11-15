@@ -111,6 +111,15 @@ class AgentConfig:
     context: ContextConfig = field(default_factory=ContextConfig)
     compress_keywords: list[str] = field(default_factory=list)  # 压缩保留检查的关键词
     parallel_tools: ParallelToolConfig | None = None  # fc 多工具批并行执行；None=串行（默认，零行为变化）
+    # MINI-1（评审4.0）：串行路径（react 单工具 / fc 单调用 / 默认串行）此前被
+    # Tool.invoke 硬编码缺省 30s 卡死——delegate_subtask 一次调用 = 子 Agent 完整
+    # 多步 LLM 往返，真模型下几乎必然超时（孤儿线程继续烧 token）。超时改为可配：
+    # tool_timeout 为全局缺省（30.0 与 Tool.invoke 旧默认一致，零漂移），
+    # tool_timeouts 按工具名覆盖（长任务放行通道，swarm 侧推荐值见
+    # swarm.delegate_tool_timeouts()）。并行批路径不受影响（仍走 MA-1 的
+    # ParallelToolConfig.timeout 透传）。
+    tool_timeout: float = 30.0
+    tool_timeouts: dict[str, float] = field(default_factory=dict)
 
 
 _REACT_ACTION = re.compile(
@@ -264,7 +273,9 @@ class Agent:
         返回 (观察值, 事件类型)——权限拒绝用独立事件类型留痕（test_permissions 断言）。
         并行路径也复用它——并发线程里不能直接操作事件列表。
         timeout 非空时透传给内层 tool.invoke（MA-1：内外超时一致，被困线程的寿命
-        由内层超时兜住，而不是固定 30s）。
+        由内层超时兜住，而不是固定 30s）；timeout 缺省（串行路径）时按 AgentConfig
+        解析（MINI-1）：全局 tool_timeout + 按工具名 tool_timeouts 覆盖——delegate
+        类长任务不再被硬编码 30s 卡死，缺省 30.0 与旧路径一致（零漂移）。
         """
         try:
             tool = self.registry.get(req.name)
@@ -275,10 +286,10 @@ class Agent:
             if not allowed:
                 return f"[权限拒绝] {tool.name}: {reason}", "permission_denied"
         try:
-            if timeout is not None:
-                observation = tool.invoke(req.arguments, timeout=timeout)
-            else:
-                observation = tool.invoke(req.arguments)
+            if timeout is None:
+                timeout = (self.config.tool_timeouts or {}).get(
+                    req.name, self.config.tool_timeout)
+            observation = tool.invoke(req.arguments, timeout=timeout)
         except ToolError as e:
             observation = f"[工具错误] {e}"
         observation, _ = cap_tool_result(observation, self.config.guard.single_result_token_cap)

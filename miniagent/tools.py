@@ -108,7 +108,12 @@ class Tool:
         except Exception as e:
             raise ToolError(f"工具 {self.name} 执行失败: {type(e).__name__}: {e}") from e
         finally:
-            # 不等待仍在跑的线程（线程无法强杀，只能放弃等待——已知限制）
+            # 不等待仍在跑的线程（线程无法强杀，只能放弃等待——已知限制）。
+            # MINI-1 注记：超时后被放弃的线程会自然跑完（无协作式取消钩子），
+            # 结果被丢弃、token 继续消耗——烧钱幅度由子 Agent 预算熔断兜底
+            # （swarm budget_tokens）。父侧应经 AgentConfig.tool_timeouts 给
+            # delegate 类长任务足够超时（swarm.delegate_tool_timeouts() 推荐
+            # 300s），从源头减少孤儿产生；README「边界与已知限制」同步注记。
             pool.shutdown(wait=False, cancel_futures=True)
         text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False, default=str)
         if len(text) > max_result_chars:
