@@ -109,3 +109,65 @@ def test_summary_memoized_by_fingerprint():
     out2, _ = compress_messages(messages, llm, cfg)   # 同一历史再压一次（重试步场景）
     assert len(llm.calls) == 1, f"摘要被重复调用 {len(llm.calls)} 次（指纹 memo 未生效）"
     assert out1 == out2
+
+
+# ---------- 评审 4.0 MINI-9：共享 ContextConfig 上的 summary_cache 并发淘汰竞态 ----------
+
+def test_summary_cache_concurrent_eviction_no_crash():
+    """并发 Agent 共享同一 config（serve.py/api.py 即如此）时缓存淘汰不得崩。
+
+    修复前：淘汰分支 pop(next(iter(cache))) 是跨字节码的 check-then-act，两个线程
+    同时进入抛 StopIteration/KeyError，异常冒泡出 compress_messages 使整个 run 记
+    error。修复后：淘汰+写入持锁串行。
+
+    确定性复现手段：Barrier 把 8 线程同步到插入分支入口；SlowPopDict 在 pop 内延迟
+    10ms 拉大「next(iter) 评估 → 实际删除」窗口——等价于真实调度下线程在任意两条
+    字节码间被抢占（GIL 切片 5ms 下自然碰撞概率过低），把概率竞态转成确定性复现。
+    """
+    import threading
+    import time as _time
+
+    n_threads, rounds = 8, 20
+    barrier = threading.Barrier(n_threads)
+
+    class SlowPopDict(dict):
+        """pop 前延迟：拉大 check-then-act 竞态窗口（模拟线程被调度暂停）。"""
+
+        def pop(self, key, *args):
+            _time.sleep(0.01)
+            return super().pop(key, *args)
+
+    class BarrierLLM:
+        """所有线程同步到插入分支入口（摘要在锁外），最大化淘汰竞态碰撞。"""
+
+        def complete(self, messages, tools=None):
+            barrier.wait(timeout=10)
+            return LLMResponse(content="历史摘要：并发压测", tokens_in=1, tokens_out=1)
+
+        def stream(self, messages):
+            yield ""
+
+    cfg = ContextConfig(max_tokens=200, keep_recent=2, summary_memo_size=4,
+                        summary_cache=SlowPopDict())
+    llm = BarrierLLM()
+    errors = []
+
+    def worker(i: int):
+        try:
+            for k in range(rounds):
+                big = "字" * 120   # 每条 120 token，6 条 + system 远超预算 200
+                messages = (
+                    [{"role": "system", "content": "s"}]
+                    + [{"role": "user", "content": f"{i}-{k}-{big}"}] * 6
+                )
+                compress_messages(messages, llm, cfg)
+        except Exception as e:  # noqa: BLE001 - 竞态异常捕获留痕
+            errors.append(e)
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(n_threads)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+    assert not errors, f"并发淘汰竞态异常: {errors[0]!r}"
+    assert len(cfg.summary_cache) <= cfg.summary_memo_size, "缓存条数不得超上限"

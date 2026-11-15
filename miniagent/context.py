@@ -13,9 +13,17 @@
 from __future__ import annotations
 
 import hashlib
+import threading
 from dataclasses import dataclass, field
 
 from .llm import LLMProvider, estimate_tokens
+
+# MINI-9（评审4.0）：摘要 memo 缓存挂在 ContextConfig 上，而 serve.py / api.py 把
+# 同一 config 传给所有并发 Agent——淘汰分支 pop(next(iter(cache))) 是跨字节码的
+# check-then-act，两个线程同时进入会抛 StopIteration/KeyError，异常冒泡使整个 run
+# 记 error。模块级锁只串行化「淘汰+写入」临界区（纯 dict 微操作，不含 LLM 调用，
+# 无争用风险）；缓存读取借助 GIL 原子性单条安全，无需加锁。
+_SUMMARY_CACHE_LOCK = threading.Lock()
 
 
 @dataclass
@@ -185,10 +193,13 @@ def compress_messages(
         else:
             summary, s_in, s_out = summarize_history(llm, to_summarize, cfg)
             if fingerprint is not None:
-                cache = cfg.summary_cache
-                while len(cache) >= cfg.summary_memo_size:
-                    cache.pop(next(iter(cache)))
-                cache[fingerprint] = (summary, s_in, s_out)
+                # MINI-9（评审4.0）：淘汰+写入持锁——共享 config 下的并发 Agent
+                # 同时进入淘汰分支时 check-then-act 竞态（见模块头注释）
+                with _SUMMARY_CACHE_LOCK:
+                    cache = cfg.summary_cache
+                    while len(cache) >= cfg.summary_memo_size:
+                        cache.pop(next(iter(cache)))
+                    cache[fingerprint] = (summary, s_in, s_out)
 
         if keywords:
             event.kept_keys, event.dropped_keys = check_preserved(summary, to_summarize, keywords)
