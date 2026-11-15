@@ -1,7 +1,7 @@
 # PROJECT BOOK · miniagent 自研 mini Agent 框架 / Harness
 
 > 配套：[README](../README.md)（架构图+评测数字）｜[TAKEOVER](TAKEOVER.md)（重写清单与实验）｜[evals/run_eval.py](../evals/run_eval.py)（三条件对照评测）
-> 本书的行号引用以当前代码为准（核心锚点已逐一核对）。
+> 本书的代码引用一律用「模块 + 函数/类名」锚点（如 `Agent.run()`、`compress_messages`），**不写行号**——行号会随演进漂移（评审 4.0 MINI-5：旧版行号锚点曾系统性漂移 5~160 行，"逐一核对"承诺不成立，故从根上废除行号引用）；按符号用编辑器检索即可直达。
 > **快照日期：2026-11-09**（评审 2.0 MA-1~MA-10 修复批后同步：真流式/并行执行/supervisor/记忆/权限均已交付；测试总数 142 以实跑为准，分项见 [EVIDENCE.md](../EVIDENCE.md)）。
 
 ---
@@ -22,14 +22,14 @@
 
 | 层 | 选型 | 为什么 | 被否掉的方案及原因 |
 |---|---|---|---|
-| LLM 接入 | httpx 直连 OpenAI 兼容接口（llm.py:96 OpenAICompatibleLLM） | 零 SDK 依赖；SSE 流式解析亲手写一遍（llm.py:157）才懂协议 | `openai` 官方 SDK（屏蔽了协议细节，学习目标下是负资产）、LiteLLM（多供应商路由，本项目只需一个 provider 抽象） |
-| 测试/演示确定性 | MockLLM 脚本队列（llm.py:58） | `calls` 记录收到的 messages，可断言"上下文里到底有什么"；注入 `ContextAwareMockLLM`（evals/run_eval.py:75）还能模拟"信息丢失后模型答错" | 直接调真模型评测（贵、不可复现、CI 不可跑） |
-| 工具 schema | 签名+`typing.get_type_hints` 手写生成（tools.py:34 _build_parameters） | 40 行看懂 FC 的 schema 从哪来；支持默认值→required 推导 | pydantic 自动 schema（askbi 已用 pydantic，这里手写是为了教学透明；代价是复杂类型支持有限——`_schema_for` 未知注解回退 string，tools.py:21） |
-| 循环编排 | 单循环双模式（core.py:156 run） | react（文本协议）/fc（原生 tool_calls）走同一主循环，300 行内全部行为可审计 | LangGraph StateGraph（能力全但行为黑盒；多节点复杂编排的需求 askbi 已覆盖） |
-| 上下文管理 | 字符比例粗估 token（llm.py:41 estimate_tokens：CJK 1/字、ASCII 4/字符）+ 滚动摘要压缩（context.py:63） | 无离线 tokenizer 依赖；预算控制只需量级正确 | tiktoken（精确但要拉 BPE 词表文件，离线不可用）；文档化误差说明在 llm.py:41-50 |
-| 压缩对照组 | `allow_compression=False` 硬截断模式（context.py:63 内分支） | 让"压缩 vs 截断"成为同一代码路径的 A/B 对照，评测才有说服力 | 只实现压缩不实现对照（数字就无从谈起） |
-| checkpoint | SQLite 单表 (run_id, step)→state JSON（memory.py:9） | 每步快照、按 step 取最新即恢复点；语义透明 | LangGraph checkpointer（serde 生态强但黑盒）、纯 JSON 文件（无 run 索引） |
-| 工具执行隔离 | 线程池 + `future.result(timeout)` + `shutdown(wait=False, cancel_futures=True)`（tools.py:66 invoke） | 简单可靠；**诚实边界：线程无法强杀，只能放弃等待** | asyncio（工具都是同步函数，收益为零）、子进程沙箱（重，列为扩展） |
+| LLM 接入 | httpx 直连 OpenAI 兼容接口（llm.py 的 `OpenAICompatibleLLM`） | 零 SDK 依赖；SSE 流式解析亲手写一遍（llm.py 的 `OpenAICompatibleLLM.stream`）才懂协议 | `openai` 官方 SDK（屏蔽了协议细节，学习目标下是负资产）、LiteLLM（多供应商路由，本项目只需一个 provider 抽象） |
+| 测试/演示确定性 | MockLLM 脚本队列（llm.py 的 `MockLLM`） | `calls` 记录收到的 messages，可断言"上下文里到底有什么"；注入 `ContextAwareMockLLM`（evals/run_eval.py）还能模拟"信息丢失后模型答错" | 直接调真模型评测（贵、不可复现、CI 不可跑） |
+| 工具 schema | 签名+`typing.get_type_hints` 手写生成（tools.py 的 `_build_parameters`） | 40 行看懂 FC 的 schema 从哪来；支持默认值→required 推导 | pydantic 自动 schema（askbi 已用 pydantic，这里手写是为了教学透明；代价是复杂类型支持有限——`_schema_for` 未知注解回退 string） |
+| 循环编排 | 单循环双模式（core.py 的 `Agent.run`） | react（文本协议）/fc（原生 tool_calls）走同一主循环，300 行内全部行为可审计 | LangGraph StateGraph（能力全但行为黑盒；多节点复杂编排的需求 askbi 已覆盖） |
+| 上下文管理 | 字符比例粗估 token（llm.py 的 `estimate_tokens`：CJK 1/字、ASCII 4/字符）+ 滚动摘要压缩（context.py 的 `compress_messages`） | 无离线 tokenizer 依赖；预算控制只需量级正确 | tiktoken（精确但要拉 BPE 词表文件，离线不可用）；文档化误差说明见 `estimate_tokens` 的 docstring |
+| 压缩对照组 | `allow_compression=False` 硬截断模式（`compress_messages` 内分支） | 让"压缩 vs 截断"成为同一代码路径的 A/B 对照，评测才有说服力 | 只实现压缩不实现对照（数字就无从谈起） |
+| checkpoint | SQLite 单表 (run_id, step)→state JSON（memory.py 的 `CheckpointStore`） | 每步快照、按 step 取最新即恢复点；语义透明 | LangGraph checkpointer（serde 生态强但黑盒）、纯 JSON 文件（无 run 索引） |
+| 工具执行隔离 | 线程池 + `future.result(timeout)` + `shutdown(wait=False, cancel_futures=True)`（tools.py 的 `Tool.invoke`） | 简单可靠；**诚实边界：线程无法强杀，只能放弃等待** | asyncio（工具都是同步函数，收益为零）、子进程沙箱（重，列为扩展） |
 | 服务层 | FastAPI SSE 真流式（api.py，ADR-5 队列驱动；评审 2.0 MA-4 升级 async 生成器 + 并发信号量 429 背压 + 记录 LRU/TTL） | tracer 发生即推，首事件先于 Agent 结束到达；慢流不占线程池 token | WebSocket（单向流式用不上） |
 
 **额度限制下的显式取舍声明**：无 embedding 配额 → 记忆/检索类实验全部用词面/图方法（在 memomind 详述）；本项目 token 估算不用真 tokenizer → 压缩阈值是"量级正确"而非"精确计费"。
@@ -40,15 +40,15 @@
 
 | JD/真题原文（来源：interview/mianjing/00 §2-3） | 对应实现 | 面试指路一句话 |
 |---|---|---|
-| Kimi Code JD："**Agent Loop**" | core.py:156 `run()` 主循环 + core.py:87 `_parse_react` 协议解析 | "我的循环 60 行：压缩→调用→解析→护栏→执行→回填→checkpoint，每步一个事件" |
-| Kimi Code JD："**Tool Use**" | tools.py:92 `@tool` 装饰器 → tools.py:34 schema 生成 → tools.py:66 受控执行 | "模型只看到 schema，执行权在宿主：超时/截断/异常包装三道处理" |
-| Kimi Code JD："**Context Engineering**" | context.py:63 `compress_messages` + context.py:52 `check_preserved` | "三层保留+压缩后关键词保留检查，丢失项进事件可重试" |
-| 字节 09-27 真题："Harness 概念" | 整个仓库 = 最小 Harness；core.py:49 AgentEvent 是观测货币 | "模型之外的循环调度/工具执行/上下文管理/错误恢复/观测五件事" |
-| 字节 09-27 真题："长程任务 5 分钟变 15-20 分钟如何归因" | core.py:49 事件带 ts + AgentResult token 账目（core.py:64）+ api.py `/runs/{id}` | "先看事件时间线分清工具慢还是 LLM 慢，再看压缩频率是否异常" |
-| 字节 09-27 真题："上下文压缩丢信息怎么最小化" | context.py:42 摘要 prompt 强制保留四类内容 + context.py:52 保留检查 + 对照实验 | "机械兜底（保留检查）+语义保障（摘要约束）+数字（12/12 vs 10/12）" |
-| 字节 09-19 真题："子 Agent 递归如何不挤爆 token" | swarm.py:16 `make_subagent_tool`：独立上下文+独立预算+摘要回传 | "子过程细节不进父窗口，报告头部带预算账目" |
-| 字节 09-19 真题："工具调用死循环怎么处理" | guard.py:35 `LoopGuard.record` 滑动窗口 + core.py 主循环熔断 + tools.py:66 结果截断 | "三道闸：重复检测/步数熔断/单结果上限；终止带 stopped_reason 归因" |
-| 凡尔康 JD："上下文工程、记忆管理" | context.py + memory.py:9 checkpoint | "窗口/摘要/checkpoint 三层管理" |
+| Kimi Code JD："**Agent Loop**" | core.py 的 `Agent.run()` 主循环 + `_parse_react` 协议解析 | "我的循环 60 行：压缩→调用→解析→护栏→执行→回填→checkpoint，每步一个事件" |
+| Kimi Code JD："**Tool Use**" | tools.py 的 `@tool` 装饰器 → `_build_parameters` schema 生成 → `Tool.invoke` 受控执行 | "模型只看到 schema，执行权在宿主：超时/截断/异常包装三道处理" |
+| Kimi Code JD："**Context Engineering**" | context.py 的 `compress_messages` + `check_preserved` | "三层保留+压缩后关键词保留检查，丢失项进事件可重试" |
+| 字节 09-27 真题："Harness 概念" | 整个仓库 = 最小 Harness；core.py 的 AgentEvent 是观测货币 | "模型之外的循环调度/工具执行/上下文管理/错误恢复/观测五件事" |
+| 字节 09-27 真题："长程任务 5 分钟变 15-20 分钟如何归因" | AgentEvent 事件带 ts + AgentResult token 账目 + api.py 的 `/runs/{id}` | "先看事件时间线分清工具慢还是 LLM 慢，再看压缩频率是否异常" |
+| 字节 09-27 真题："上下文压缩丢信息怎么最小化" | context.py 的 `SUMMARY_PROMPT` 摘要约束（强制保留四类内容）+ `check_preserved` 保留检查 + 对照实验 | "机械兜底（保留检查）+语义保障（摘要约束）+数字（12/12 vs 10/12）" |
+| 字节 09-19 真题："子 Agent 递归如何不挤爆 token" | swarm.py 的 `make_subagent_tool`：独立上下文+独立预算+摘要回传 | "子过程细节不进父窗口，报告头部带预算账目" |
+| 字节 09-19 真题："工具调用死循环怎么处理" | guard.py 的 `LoopGuard.record` 滑动窗口 + core.py 主循环熔断 + `Tool.invoke` 结果截断 | "三道闸：重复检测/步数熔断/单结果上限；终止带 stopped_reason 归因" |
+| 凡尔康 JD："上下文工程、记忆管理" | context.py + memory.py 的 `CheckpointStore` | "窗口/摘要/checkpoint 三层管理" |
 | （评测）"优化多少怎么测" | evals/run_eval.py：12 任务 × A/B/C 三条件 | "同预算压缩 12/12 vs 截断 10/12，摘要开销 2148 token 真实入账" |
 
 ---
@@ -58,12 +58,12 @@
 ```mermaid
 sequenceDiagram
     participant U as task 字符串
-    participant R as run() core.py:156
-    participant C as compress_messages context.py:63
+    participant R as Agent.run() core.py
+    participant C as compress_messages context.py
     participant L as LLM（Mock/真模型）
-    participant G as LoopGuard guard.py:35
-    participant T as Tool.invoke tools.py:66
-    participant K as CheckpointStore memory.py:9
+    participant G as LoopGuard guard.py
+    participant T as Tool.invoke tools.py
+    participant K as CheckpointStore memory.py
     U->>R: task + run_id
     R->>K: load_latest(run_id) 续跑现场（有则跳过初始化）
     loop 每一步（≤ GuardConfig.max_steps）
@@ -84,14 +84,14 @@ sequenceDiagram
     end
 ```
 
-**逐步精读**（每步 = 模块:行号 + 它防的坑）：
+**逐步精读**（每步 = 模块+符号锚点 + 它防的坑）：
 
-1. **恢复现场**（core.py:162-166 附近，`load_latest`）：同 run_id 有快照则恢复 messages 与 step——"中断续跑"不是重放事件而是恢复上下文快照，语义更简单。
-2. **压缩前置**（每次循环开头调 `compress_messages`）：压缩发生在**调 LLM 之前**——省的就是这次调用的输入 token；压缩产出 CompressionEvent（context.py:22）带 saved_tokens/dropped_keys，`_emit` 成 compression 事件（core.py:132）。
-3. **双模式分流**（core.py:207 附近）：fc 模式带 `registry.openai_schemas()`（tools.py:125）调 LLM，模型直接回 tool_calls；react 模式把 `render_prompt_menu()`（tools.py:128）拼进 system，靠正则 `_REACT_ACTION`（core.py:83）解析。
-4. **react 纠错**（core.py:219 附近）：解析失败 → 消息尾部追加 `PARSE_RETRY_HINT` 让模型自查，最多 2 次，仍失败 stopped_reason=llm_error——"格式错误也是可观察事件"。
-5. **护栏**（core.py:246 附近）：每个工具请求先过 `guard.record()`——滑动窗口内连续 3 次同工具同参数即注入提醒并终止（loop_detected）；终止前事件流里有完整证据。
-6. **受控执行**（core.py:139 `_execute_tool`）：ToolError **不炸循环**，转成 `[工具错误]` 观察值回灌让模型自纠（test_core.py::test_tool_error_becomes_observation_not_crash 验证）；结果过 `cap_tool_result`（guard.py:47）防单条观察撑爆上下文。
+1. **恢复现场**（`Agent.run()` 开头调 `CheckpointStore.load_latest`）：同 run_id 有快照则恢复 messages 与 step——"中断续跑"不是重放事件而是恢复上下文快照，语义更简单。
+2. **压缩前置**（每次循环开头调 `compress_messages`）：压缩发生在**调 LLM 之前**——省的就是这次调用的输入 token；压缩产出 CompressionEvent（context.py 的 `CompressionEvent`）带 saved_tokens/dropped_keys，经 `Agent._emit` 成 compression 事件。
+3. **双模式分流**（`Agent.run()` 内双模式分流段）：fc 模式带 `ToolRegistry.openai_schemas()` 调 LLM，模型直接回 tool_calls；react 模式把 `ToolRegistry.render_prompt_menu()` 拼进 system，靠正则 `_REACT_ACTION`（core.py）解析。
+4. **react 纠错**（`Agent.run()` 的格式纠错重试段）：解析失败 → 消息尾部追加 `PARSE_RETRY_HINT` 让模型自查，最多 2 次，仍失败 stopped_reason=llm_error——"格式错误也是可观察事件"。
+5. **护栏**（`Agent.run()` 的护栏段）：每个工具请求先过 `guard.record()`——滑动窗口内连续 3 次同工具同参数即注入提醒并终止（loop_detected）；终止前事件流里有完整证据。
+6. **受控执行**（core.py 的 `Agent._execute_tool`）：ToolError **不炸循环**，转成 `[工具错误]` 观察值回灌让模型自纠（test_core.py::test_tool_error_becomes_observation_not_crash 验证）；结果过 `cap_tool_result`（guard.py）防单条观察撑爆上下文。
 7. **落盘**（每步后 `checkpoint.save`）：先落盘再查步数——进程被杀也能从上一步续跑。
 
 ---
@@ -105,22 +105,22 @@ sequenceDiagram
 带着问题：一次 run 会产生哪些事件？什么情况停？停时 stopped_reason 是什么值？
 **动手**：`python -m pytest tests/test_core.py -v`，对着输出找每个用例对应的事件序列断言。
 
-### 第 2 步：core.py:156 `run()`（主循环，全场心脏）
+### 第 2 步：core.py 的 `Agent.run()`（主循环，全场心脏）
 只盯一件事：消息列表如何一步步长大（assistant 的 Action → user 的 Observation）。
 **动手**：跑 `python examples/demo_tools.py`，对照输出事件序 `[thought, tool_call, observation, thought, final]` 读代码。
 **自测题**：① 为什么压缩在调 LLM 之前而不是之后？② fc 模式一次返回两个 tool_calls 时主循环怎么处理？③ parse_retries 为什么限 2 次？
 
-### 第 3 步：llm.py:58 MockLLM + llm.py:41 estimate_tokens
+### 第 3 步：llm.py 的 MockLLM + estimate_tokens
 看懂"确定性"怎么来的：脚本队列按次弹出、calls 记录入参。
 **动手**：写一个 3 行脚本让 Agent 故意死循环，观察 `calls` 里消息怎么膨胀。
-**自测题**：estimate_tokens 对 "abc你好" 返回多少？（答案：1+2=3，ASCII 3//4=0 但保底 1？——读 llm.py:41-50 确认边界，这题用来逼你真的去读）
+**自测题**：estimate_tokens 对 "abc你好" 返回多少？（答案：1+2=3，ASCII 3//4=0 但保底 1？——读 `estimate_tokens` 的实现与 docstring 确认边界，这题用来逼你真的去读）
 
-### 第 4 步：tools.py:34 schema 生成 + tools.py:66 invoke
+### 第 4 步：tools.py 的 `_build_parameters` schema 生成 + `Tool.invoke`
 带着问题：函数签名如何变成 JSON Schema？required 怎么推导？超时后线程去哪了？
 **动手**：`python -m pytest tests/test_tools.py -v`，重点看 test_timeout_enforced 的墙钟断言。
 **自测题**：① 为什么 `except Exception: hints = {}` 是危险写法（结合 README 踩坑 1）？② `shutdown(wait=False)` 之后那个还在跑的线程去哪了？
 
-### 第 5 步：context.py:63 compress_messages
+### 第 5 步：context.py 的 compress_messages
 带着问题：三层保留各保什么？保留检查的关键词从哪来、盲区是什么？
 **动手**：跑 `python examples/demo_context.py` 看 compression 事件；再跑 `python evals/run_eval.py` 对比 B/C 条件。
 **自测题**：① 事件里 dropped_keys 非空时上层能做什么？② 为什么硬截断模式 event.summarized_count=0？
