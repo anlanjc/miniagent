@@ -84,6 +84,46 @@ def test_loop_guard_fuse(registry):
     assert result.stopped_reason == "loop_detected"
 
 
+# ---------- 评审 4.0 MINI-7：死循环护栏两段式（提醒回灌 messages 给最后一次机会） ----------
+
+def test_loop_guard_reminder_fed_back_then_terminate(registry):
+    """两段式契约：首次判环→LOOP_REMINDER append 进 messages+再给一轮→仍环才终止。
+
+    修复前：guard.record 首次判环即终止，LOOP_REMINDER 只 emit error 事件、从不
+    回灌 messages——模型永远收不到提醒，README/guard.py docstring 契约与实现不符。
+    本测试证明：第 4 次 LLM 调用确实发生（给了机会）且其消息史里有提醒文本。
+    """
+    from miniagent.core import LOOP_REMINDER
+
+    same = react_step("查", "add", {"a": 1, "b": 1})
+    llm = MockLLM([same] * 4)   # 3 次判环 → 提醒 → 无视提醒再重复 → 终止
+    config = AgentConfig(mode="react", guard=GuardConfig(max_steps=10, loop_window=3))
+    result = run_agent(llm, registry, config)
+    assert result.stopped_reason == "loop_detected"
+    assert len(llm.calls) == 4, f"提醒后应再给一轮（4 次调用），实际 {len(llm.calls)} 次"
+    # 第 4 次调用（最后一次机会）的消息史里必须包含回灌的提醒
+    fed_back = [m for m in llm.calls[3]
+                if m.get("role") == "user" and "检测到你连续" in (m.get("content") or "")]
+    assert fed_back, "LOOP_REMINDER 未回灌进 messages（两段式第一阶段缺失）"
+    types = [e.type for e in result.events]
+    assert "recovery" in types, "首次判环应有 recovery 事件留痕"
+    assert any("死循环护栏" in e.payload for e in result.events if e.type == "recovery")
+    # 第二次判环才终止（error 事件 + loop_detected）
+    assert any("检测到你连续" in e.payload for e in result.events if e.type == "error")
+
+
+def test_loop_guard_reminder_breaks_loop(registry):
+    """模型收到提醒后改过自新：不再重复调用、正常给出 final（两段式的价值所在）。"""
+    same = react_step("查", "add", {"a": 1, "b": 1})
+    llm = MockLLM([same, same, same, react_final("换个方法做完了")])
+    config = AgentConfig(mode="react", guard=GuardConfig(max_steps=10, loop_window=3))
+    result = run_agent(llm, registry, config)
+    assert result.stopped_reason == "completed", (
+        f"提醒后模型改答 final 应放行，实际 {result.stopped_reason}")
+    assert result.final == "换个方法做完了"
+    assert len(llm.calls) == 4
+
+
 def test_unknown_tool_graceful(registry):
     llm = MockLLM([
         react_step("用个不存在的工具", "no_such_tool", {}),

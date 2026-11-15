@@ -355,6 +355,7 @@ class Agent:
         final: str | None = None
         parse_retries = 0
         claim_retries = 0
+        loop_reminder_given = False   # MINI-7：两段式护栏——提醒每 run 只发一次
 
         while True:
             # token 预算熔断：预算耗尽且尚未拿到 Final Answer 时，不再发起新的 LLM 调用
@@ -480,18 +481,54 @@ class Agent:
                 self._emit(events, "final", final, step, messages)
                 break
 
-            # ---- 执行本步全部工具请求（死循环护栏对每个请求生效）----
+            # ---- 执行本步全部工具请求（死循环护栏两段式，MINI-7）----
+            # 契约（guard.LoopGuard docstring / README 面试六连答）：连续 loop_window 次
+            # 相同 (tool, args) 判定为死循环 → 首次判环把 LOOP_REMINDER 回灌进 messages
+            # 再给最后一次机会 → 仍循环才终止（stopped_reason=loop_detected）。
             looped = False
             batch: list[ToolCallReq] = []
             for req in reqs:
                 if guard.record(req.name, req.arguments):
-                    self._emit(events, "error",
-                               LOOP_REMINDER.format(n=cfg.guard.loop_window), step, messages)
-                    stop_reason = "loop_detected"
                     looped = True
                     break
                 batch.append(req)
             if looped:
+                if not loop_reminder_given:
+                    # 两段式第一阶段：提醒回灌，本步工具调用不执行（窗口内的重复调用
+                    # 无新信息且有副作用风险）。窗口不清零（guard.record 语义不动）：
+                    # 提醒后模型再重复哪怕一次，下一轮 record 立即再判环 → 下方终止。
+                    loop_reminder_given = True
+                    self._emit(events, "recovery",
+                               "死循环护栏（第一次）："
+                               + LOOP_REMINDER.format(n=cfg.guard.loop_window),
+                               step, messages)
+                    if cfg.mode == "react":
+                        messages.append({"role": "assistant", "content": mirror_text})
+                    else:
+                        messages.append({
+                            "role": "assistant",
+                            "content": json.dumps(
+                                {"tool_calls": [{"name": r.name, "arguments": r.arguments}
+                                                for r in reqs]},
+                                ensure_ascii=False),
+                        })
+                    messages.append({"role": "user",
+                                     "content": LOOP_REMINDER.format(n=cfg.guard.loop_window)})
+                    # 提醒步计入步数账：max_steps 仍兜底总 LLM 轮数（预算不被提醒绕过）
+                    step += 1
+                    if self.checkpoint:
+                        self.checkpoint.save(run_id, step, {"messages": messages, "step": step})
+                    if step >= cfg.guard.max_steps:
+                        self._emit(events, "error",
+                                   f"步数熔断：已 {step} 步未完成"
+                                   f"（max_steps={cfg.guard.max_steps}）", step, messages)
+                        stop_reason = "max_steps"
+                        break
+                    continue
+                # 两段式第二阶段：提醒后仍判环 → 终止
+                self._emit(events, "error",
+                           LOOP_REMINDER.format(n=cfg.guard.loop_window), step, messages)
+                stop_reason = "loop_detected"
                 break
 
             if cfg.parallel_tools is not None and len(batch) > 1:
