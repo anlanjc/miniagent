@@ -312,6 +312,84 @@ def test_run_record_placeholder_running():
     assert body.get("status") == "completed"
 
 
+# ---------- 评审 4.0 MINI-8：running 记录豁免 TTL/LRU（堵 404→完成时复活翻转） ----------
+
+def test_running_run_survives_ttl_window():
+    """超 record_ttl_seconds 的合法运行，跑期间 GET 不得 404。
+
+    修复前：TTL 锚定条目首写时刻且运行中不刷新——门控运行被拖过 TTL 窗口后
+    GET 已 404，完成时 worker put 以新 _ts 复活（404→重现翻转），与
+    『运行中即可读到 status=running』（MA-10 占位承诺）不自洽。
+    """
+    import threading
+    import time as _time
+
+    gate = threading.Event()
+
+    class GatedLLM(MockLLM):
+        def complete(self, messages, tools=None):
+            gate.wait(timeout=5)
+            return super().complete(messages, tools)
+
+    @tool
+    def add(a: int, b: int) -> str:
+        """两数相加"""
+        return str(a + b)
+
+    llm = GatedLLM([react_step("算", "add", {"a": 1, "b": 1}), react_final("2")])
+    app = create_app(llm, ToolRegistry([add]), AgentConfig(mode="react"),
+                     record_ttl_seconds=0.05)   # TTL 远短于被门控拖住的运行时长
+    c1, c2 = TestClient(app), TestClient(app)
+    with c1.stream("POST", "/agent/run", json={"task": "慢运行"}) as resp:
+        run_id = _read_run_id_from_stream(resp)
+        _time.sleep(0.2)   # 运行仍被门控着，但已远超 TTL 窗口
+        mid = c2.get(f"/runs/{run_id}")
+        assert mid.status_code == 200, (
+            f"运行中记录被 TTL 判死（完成时会 404→复活翻转）: {mid.status_code}")
+        assert mid.json().get("status") == "running"
+        gate.set()
+    body = _poll_run(c2, run_id)
+    assert body.get("status") == "completed"
+    # 完成后重新计时：TTL 窗口过后正常过期（running 豁免不破坏正常 TTL 语义）
+    _time.sleep(0.08)
+    assert c2.get(f"/runs/{run_id}").status_code == 404
+
+
+def test_lru_eviction_spares_running_entries():
+    """LRU 淘汰不挤掉在跑记录：优先淘汰最旧的非 running 条目。"""
+    from miniagent.api import RunRecordStore
+
+    store = RunRecordStore(max_entries=3, ttl_seconds=60.0)
+    store.put("run-a", "running", [], None)
+    store.put("b", "completed", [], {})
+    store.put("c", "completed", [], {})   # 满 3
+    store.put("d", "completed", [], {})   # 超限：淘汰最旧非 running（b），running 豁免
+    assert store.get("run-a") is not None and store.get("run-a")["status"] == "running"
+    assert store.get("b") is None, "应淘汰最旧的非 running 条目"
+    # 极端兜底：全部 running 时仍淘汰最旧（内存有界底线；running 受并发槽位约束
+    # 不会堆积到 _max，实际走不到兜底）
+    store2 = RunRecordStore(max_entries=2, ttl_seconds=60.0)
+    store2.put("r1", "running", [], None)
+    store2.put("r2", "running", [], None)
+    store2.put("r3", "running", [], None)
+    assert store2.get("r1") is None, "全部 running 时兜底淘汰最旧"
+    assert store2.get("r3") is not None
+
+
+def test_ttl_sweep_spares_running_entries():
+    """put 懒式 TTL 清扫同样豁免 running 条目（否则清扫后完成时仍会复活翻转）。"""
+    import time
+
+    from miniagent.api import RunRecordStore
+
+    store = RunRecordStore(max_entries=8, ttl_seconds=0.05)
+    store.put("r", "running", [], None)
+    time.sleep(0.08)
+    store.put("x", "completed", [], {})   # 触发懒式清扫
+    got = store.get("r")
+    assert got is not None and got["status"] == "running", "懒式清扫不得清掉 running 条目"
+
+
 # ---------- 评审 4.0 MINI-2：acquire 后、worker 接管前的失败必须归还槽位 ----------
 
 def _startup_client():

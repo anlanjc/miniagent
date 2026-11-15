@@ -64,9 +64,18 @@ class RunRecordStore:
             }
             self._data.move_to_end(run_id)
             while len(self._data) > self._max:
-                self._data.popitem(last=False)
-            # 懒式 TTL 清扫：put 时顺手清掉过期条目
-            expired = [k for k, v in self._data.items() if now - v["_ts"] > self._ttl]
+                # MINI-8（评审4.0）：running 条目豁免 LRU 淘汰——在跑记录被挤掉后，
+                # 完成/失败时 worker put 又以新 _ts 复活（404→重现翻转）。优先淘汰
+                # 最旧的非 running；全部为 running 时兜底淘汰最旧（内存有界底线，
+                # running 条目数受并发信号量约束不会堆积到 _max，实际走不到兜底）。
+                victim = next((k for k, v in self._data.items()
+                               if v["status"] != "running"), None)
+                if victim is None:
+                    victim = next(iter(self._data))
+                del self._data[victim]
+            # 懒式 TTL 清扫：put 时顺手清掉过期条目（running 豁免，同 get 侧理由）
+            expired = [k for k, v in self._data.items()
+                       if v["status"] != "running" and now - v["_ts"] > self._ttl]
             for k in expired:
                 del self._data[k]
 
@@ -75,7 +84,12 @@ class RunRecordStore:
             rec = self._data.get(run_id)
             if rec is None:
                 return None
-            if time.monotonic() - rec["_ts"] > self._ttl:
+            # MINI-8（评审4.0）：running 条目豁免 TTL——_ts 锚定首写时刻且运行中
+            # 不刷新，超 record_ttl_seconds 的合法运行（max_steps × LLM 超时 +
+            # 压缩/工具耗时即可逼近）在跑期间 GET 不得 404；完成/失败时 put 覆盖
+            # 写（新 _ts）后进入正常 TTL。诚实边界：worker 硬死（BaseException/
+            # 进程级）导致的孤儿 running 条目不再过期（数量受并发槽位约束）。
+            if rec["status"] != "running" and time.monotonic() - rec["_ts"] > self._ttl:
                 del self._data[run_id]
                 return None
             return {"status": rec["status"], "events": rec["events"], "tokens": rec["tokens"]}
