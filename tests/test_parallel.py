@@ -206,3 +206,40 @@ def test_agent_parallel_timeout_passes_through_wall_clock():
     timeout_obs = [e.payload for e in result.events if "超时" in e.payload]
     assert timeout_obs and timeout_obs[0].startswith("[工具错误]")   # MA-5 归一后仍成立
     assert wall < 0.7, f"内层超时未透传：wall={wall:.2f}s（内层仍按 30s 兜底）"
+
+
+# ---------- 评审 4.0 MINI-6：并行批次线程池 worker 上限（不再随批大小线性建线程） ----------
+
+def test_parallel_pool_worker_cap(monkeypatch):
+    """批次专用线程池的 max_workers 必须以 max_concurrency 为上限。
+
+    修复前：max_workers=max(1, len(reqs))——一条 fc 响应可携带任意多 tool_calls，
+    线程数随批大小线性增长（信号量只限"在途"，不限"建线程"）。修复后：信号量
+    本就限制同时在途任务数，超过它的线程只会排队空转——worker 数封顶
+    min(len(reqs), max_concurrency)，批小足额、批大不超配。
+    """
+    import miniagent.parallel as parallel_module
+
+    captured = []
+    real = parallel_module.concurrent.futures.ThreadPoolExecutor
+
+    def spy(*args, **kwargs):
+        captured.append(kwargs.get("max_workers"))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(parallel_module.concurrent.futures, "ThreadPoolExecutor", spy)
+
+    def invoke(req):
+        return "ok"
+
+    # 批 20 个请求、并发上限 4：worker 封顶 4（修复前 20）
+    reqs = [ToolCallReq(f"t{i}", {}) for i in range(20)]
+    outcomes = asyncio.run(
+        execute_tools_async(reqs, invoke, ParallelToolConfig(max_concurrency=4)))
+    assert len(outcomes) == 20 and all(o.observation == "ok" for o in outcomes)
+    assert captured[0] == 4, f"批 20 上限 4 应建 4 线程，实际 {captured[0]}"
+
+    # 批 3 个请求、上限 4：worker 足额 3（小批不受封顶影响）
+    small = [ToolCallReq(f"s{i}", {}) for i in range(3)]
+    asyncio.run(execute_tools_async(small, invoke, ParallelToolConfig(max_concurrency=4)))
+    assert captured[1] == 3, f"批 3 应建 3 线程，实际 {captured[1]}"

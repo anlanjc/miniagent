@@ -60,8 +60,13 @@ async def execute_tools_async(
     loop = asyncio.get_running_loop()
     # MA-1：批次专用线程池（不用 asyncio 默认执行器）——wait_for 超时放弃的线程
     # 留在这里，asyncio.run 收尾的 shutdown_default_executor 不再 join 忙线程。
+    # MINI-6（评审4.0）：worker 数封顶 min(len(reqs), max_concurrency)——信号量
+    # 在 run_in_executor 提交前拦截，同时在途任务数 ≤ max_concurrency，超过它的
+    # 线程只会排队空转；旧实现 max_workers=len(reqs) 随批大小线性建线程（一条
+    # fc 响应携带任意多 tool_calls 时线程数无界）。
     pool = concurrent.futures.ThreadPoolExecutor(
-        max_workers=max(1, len(reqs)), thread_name_prefix="miniagent-parallel"
+        max_workers=max(1, min(len(reqs), config.max_concurrency)),
+        thread_name_prefix="miniagent-parallel",
     )
 
     async def one(req: ToolCallReq) -> ToolOutcome:

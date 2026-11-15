@@ -179,3 +179,30 @@ def test_compression_overhead_counts_into_budget(registry):
     # 熔断检查在循环顶：第 2 轮检查时压缩开销尚未入账（compress 在其后），合法放行；
     # 第 3 轮检查时 2000+ token 的摘要开销已在账 → 熔断（修复前：3 次调用全部放行跑完）
     assert len(llm.calls) == 2
+
+
+# ---------- 评审 4.0 MINI-6：fc 主路径 tool_calls 批大小上限（对齐 FC_JSON_MAX_CALLS） ----------
+
+def test_fc_tool_calls_batch_capped(registry):
+    """fc 原生 tool_calls 无批上限 → 单步无界次执行（每条最长 tool_timeout 秒）。
+
+    串扰路径同场景早有 FC_JSON_MAX_CALLS=10『防幻觉批调用』（core.py:162 截断），
+    fc 主路径漏配。修复后：超限截断到前 10 个 + error 事件留痕，语义对齐串扰路径。
+    注意参数各不相同——相同参数会先触发 MINI-7 死循环护栏，混淆本测试对象。
+    """
+    from miniagent.core import FC_JSON_MAX_CALLS
+
+    batch = [ToolCallReq(name="add", arguments={"a": i, "b": i}) for i in range(15)]
+    llm = MockLLM([
+        LLMResponse(tool_calls=batch),
+        LLMResponse(content="完成"),
+    ])
+    result = run_agent(llm, registry, AgentConfig(mode="fc"))
+    executed = [e for e in result.events if e.type == "tool_call"]
+    assert len(executed) == FC_JSON_MAX_CALLS, (
+        f"应截断到 {FC_JSON_MAX_CALLS} 个执行，实际 {len(executed)} 个（无界执行未堵）")
+    assert result.stopped_reason == "completed"
+    assert any(e.type == "error" and "截断" in e.payload for e in result.events), (
+        "超限截断必须以 error 事件留痕（可观察性）")
+    # 下一步正常收到 final（截断不破坏循环）
+    assert result.final == "完成"

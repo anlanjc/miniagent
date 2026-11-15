@@ -401,7 +401,20 @@ class Agent:
             mirror_text: str | None = None
             if cfg.mode == "fc":
                 if resp.tool_calls:
-                    final, reqs, ok = None, resp.tool_calls, True
+                    reqs = resp.tool_calls
+                    # MINI-6（评审4.0）：fc 主路径此前对原生 tool_calls 无批大小上限
+                    # ——模型一条响应可携带任意多工具请求，串行路径单步无界次执行
+                    # （每条最长 tool_timeout 秒，单步墙钟无界）。串扰路径同场景早有
+                    # FC_JSON_MAX_CALLS=10『防幻觉批调用』（_extract_fc_json_calls），
+                    # 主路径语义对齐：超限截断到前 N 个 + error 事件留痕（可观察）。
+                    if len(reqs) > FC_JSON_MAX_CALLS:
+                        self._emit(events, "error",
+                                   f"fc 单步 tool_calls {len(reqs)} 个，超批上限 "
+                                   f"{FC_JSON_MAX_CALLS}（防幻觉批调用），"
+                                   f"已截断执行前 {FC_JSON_MAX_CALLS} 个",
+                                   step, messages)
+                        reqs = reqs[:FC_JSON_MAX_CALLS]
+                    final, ok = None, True
                 else:
                     final, reqs, ok = (resp.content or "").strip() or None, [], True
             else:
