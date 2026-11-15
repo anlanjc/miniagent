@@ -2,9 +2,9 @@
 
 > 零 Agent 框架依赖（不用 LangChain/LangGraph），纯 Python 实现 Agent 循环、工具注册、
 > 上下文工程、checkpoint 恢复、死循环护栏与子 Agent 委派。
-> **142 项 pytest 全绿（全 mock 无网络，2026-11-09 实跑口径）｜12 任务 × 3 条件对照评测数字见下文。**
+> **155 项 pytest 全绿（全 mock 无网络，2026-11-16 实跑口径）｜12 任务 × 3 条件对照评测数字见下文。**
 >
-> [![CI](https://github.com/anlanjc/miniagent/actions/workflows/ci.yml/badge.svg)](https://github.com/anlanjc/miniagent/actions/workflows/ci.yml) [![tests](https://img.shields.io/badge/pytest-142%20passed-brightgreen)]() [![deps](https://img.shields.io/badge/依赖-零框架·纯实现-blue)]() [![评测](https://img.shields.io/badge/对照评测-12任务×3条件-blue)]()
+> [![CI](https://github.com/anlanjc/miniagent/actions/workflows/ci.yml/badge.svg)](https://github.com/anlanjc/miniagent/actions/workflows/ci.yml) [![tests](https://img.shields.io/badge/pytest-155%20passed-brightgreen)]() [![deps](https://img.shields.io/badge/依赖-零框架·纯实现-blue)]() [![评测](https://img.shields.io/badge/对照评测-12任务×3条件-blue)]()
 
 ## 架构总览
 
@@ -50,7 +50,7 @@ flowchart TB
 ```bash
 python -m venv .venv
 .venv/Scripts/python -m pip install -i https://pypi.org/simple/ -r requirements.txt
-.venv/Scripts/python -m pytest -q                      # 142 passed（评审2.0 MA-12：总数以实跑为准，分项见 EVIDENCE）
+.venv/Scripts/python -m pytest -q                      # 155 passed（总数以实跑为准，分项见 EVIDENCE）
 .venv/Scripts/python examples/demo_tools.py            # 多工具任务
 .venv/Scripts/python examples/demo_context.py          # 触发上下文压缩
 .venv/Scripts/python examples/demo_swarm.py            # 子 Agent 委派
@@ -141,8 +141,8 @@ set MINIAGENT_LLM_MODEL=deepseek-v4-flash-0731
 ```
 miniagent/
 ├── miniagent/          # 包：llm/tools/core/context/guard/memory/swarm/api
-├── tests/              # 142 项测试（全 mock，无网络）
-├── examples/           # 3 个确定性 demo + real_smoke.py（配 key 跑真模型）
+├── tests/              # 155 项测试（全 mock，无网络）
+├── examples/           # 5 个确定性 demo + real_smoke.py（配 key 跑真模型）
 ├── evals/              # 12 任务 × 3 条件对照评测 + eval_results.json
 ├── static/             # 单文件控制台页（SSE 流式渲染）
 └── docs/TAKEOVER.md    # 接手指南：白板重写清单/必做实验/原创扩展
@@ -165,11 +165,11 @@ miniagent/
 
 ## 长期记忆集成（miniagent × memomind，原创）
 
-Agent 通过 `remember` / `recall` 两个工具获得跨会话记忆（接入同工作区 memomind 项目：抽取→操作决策→时序图→混合检索→衰减全链路）。跨会话 demo：第一轮自我介绍、第二轮全新会话即可召回——`python examples/demo_memory.py`。10 项集成测试（含冲突消解 supersede 留痕、疑问句守门、缺依赖降级）；依赖方向单向（memomind 对框架零感知），缺失时抛带指引的 MemoryDependencyError。CI 由 ci.yml 自动 checkout memomind 姊妹仓到仓库旁路——11 项集成测试在 CI 真跑；独立环境缺姊妹仓时这批测试整模块自动跳过（pytest 模块级守卫兜底，不误红，评审 4.0 MINI-3）。设计决策见 `docs/memory_adr.md`。
+Agent 通过 `remember` / `recall` 两个工具获得跨会话记忆（接入同工作区 memomind 项目：抽取→操作决策→时序图→混合检索→衰减全链路）。跨会话 demo：第一轮自我介绍、第二轮全新会话即可召回——`python examples/demo_memory.py`。11 项集成测试（含冲突消解 supersede 留痕、疑问句守门、缺依赖降级）；依赖方向单向（memomind 对框架零感知），缺失时抛带指引的 MemoryDependencyError。CI 由 ci.yml 自动 checkout memomind 姊妹仓到仓库旁路——11 项集成测试在 CI 真跑；独立环境缺姊妹仓时这批测试整模块自动跳过（pytest 模块级守卫兜底，不误红，评审 4.0 MINI-3）。设计决策见 `docs/memory_adr.md`。
 
 ## 工具权限分级 + 人工确认（原创）
 
-只读/写入/危险三级权限闸：未声明的工具默认只读；**危险类未接人工确认通道时对模型隐藏菜单**（不给提示注入留入口），接入 confirmer 后高危调用必须人工放行（human-in-the-loop 挂起点）。每个判定产生审计记录；拒绝以 `[权限拒绝]` 观察值回灌——模型自行调整、循环不崩。**支持 DynamicRule 按参数动态判级**（如写部署目录 → 升级危险）。13 项权限测试（全量 142 绿）；设计论证见 `docs/permissions_adr.md`。
+只读/写入/危险三级权限闸：未声明的工具默认只读；**危险类未接人工确认通道时对模型隐藏菜单**（不给提示注入留入口），接入 confirmer 后高危调用必须人工放行（human-in-the-loop 挂起点）。每个判定产生审计记录；拒绝以 `[权限拒绝]` 观察值回灌——模型自行调整、循环不崩。**支持 DynamicRule 按参数动态判级**（如写部署目录 → 升级危险）。13 项权限测试（全量 155 绿）；设计论证见 `docs/permissions_adr.md`。
 
 ## 真模型冒烟结果（deepseek-v4-flash，2026-10-28）
 
@@ -180,4 +180,4 @@ Agent 通过 `remember` / `recall` 两个工具获得跨会话记忆（接入同
 
 ## Supervisor 多 Agent 拓扑（原创）
 
-中心路由 + 能力化 worker：rule 路由（关键词，确定性）/ llm 路由（路由模型选人，非法名抛 RoutingError）双档；**聚合预算**跨 worker 控成本（超限产出部分结果+over_budget 标记）；worker 失败透传 stopped_reason 归因；**run_many 并发派发**（线程池+聚合预算+按序返回；锁只护聚合账目，执行真并发——评审2.0 MA-2 修复）。14 项测试（全量 142 绿）；与 swarm（手动委派）的分工论证见 `docs/supervisor_adr.md`。零网络演示：`.venv/Scripts/python examples/demo_supervisor.py`——MockLLM + 两个关键词 worker 走三场景（路由命中含 RoutingError 可见 / 聚合预算超限=部分结果 / worker 失败归因），每单打印逐事件与跨 worker 聚合账目。
+中心路由 + 能力化 worker：rule 路由（关键词，确定性）/ llm 路由（路由模型选人，非法名抛 RoutingError）双档；**聚合预算**跨 worker 控成本（超限产出部分结果+over_budget 标记）；worker 失败透传 stopped_reason 归因；**run_many 并发派发**（线程池+聚合预算+按序返回；锁只护聚合账目，执行真并发——评审2.0 MA-2 修复）。14 项测试（全量 155 绿）；与 swarm（手动委派）的分工论证见 `docs/supervisor_adr.md`。零网络演示：`.venv/Scripts/python examples/demo_supervisor.py`——MockLLM + 两个关键词 worker 走三场景（路由命中含 RoutingError 可见 / 聚合预算超限=部分结果 / worker 失败归因），每单打印逐事件与跨 worker 聚合账目。
