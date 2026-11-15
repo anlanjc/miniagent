@@ -16,7 +16,7 @@ import uuid
 from dataclasses import dataclass, field
 from functools import partial
 from itertools import islice
-from typing import Callable
+from typing import Callable, Literal
 
 from .context import ContextConfig, compress_messages
 from .guard import GuardConfig, LoopGuard, MaxStepsExceeded, cap_tool_result
@@ -106,7 +106,10 @@ class AgentResult:
 
 @dataclass
 class AgentConfig:
-    mode: str = "react"              # react / fc
+    # MINI-10（评审4.0）：mode 白名单收敛 Literal["react","fc"]（dataclass 注解仅作
+    # 文档，运行时校验在 Agent.__init__——此前接受任意字符串，拼写变体静默落入
+    # 『FC 提示词却无 tools schema』的混合降级分支）
+    mode: Literal["react", "fc"] = "react"
     guard: GuardConfig = field(default_factory=GuardConfig)
     context: ContextConfig = field(default_factory=ContextConfig)
     compress_keywords: list[str] = field(default_factory=list)  # 压缩保留检查的关键词
@@ -252,6 +255,12 @@ class Agent:
         self.llm = llm
         self.registry = registry
         self.config = config or AgentConfig()
+        # MINI-10（评审4.0）：mode 白名单校验——cfg.mode=="react"（文本协议提示词）
+        # 与 =="fc"（tools schema）两处精确比较，任意拼写变体（"React"/"fcreact"）
+        # 会拼出『FC 提示词却无 tools schema』的混合降级分支，构造时即拒绝。
+        if self.config.mode not in ("react", "fc"):
+            raise ValueError(
+                f"未知 mode: {self.config.mode!r}（仅支持 'react' / 'fc'）")
         self.tracers = tracers or []
         self.checkpoint = checkpoint
         self.gate = gate

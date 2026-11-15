@@ -246,3 +246,20 @@ def test_fc_tool_calls_batch_capped(registry):
         "超限截断必须以 error 事件留痕（可观察性）")
     # 下一步正常收到 final（截断不破坏循环）
     assert result.final == "完成"
+
+
+# ---------- 评审 4.0 MINI-10：AgentConfig.mode 白名单校验 ----------
+
+def test_agent_rejects_unknown_mode():
+    """非 react/fc 的 mode 在 Agent 构造时抛 ValueError（修复前静默落混合降级分支）。
+
+    cfg.mode=="react"（文本协议）与 =="fc"（tools schema）两处精确比较，任意
+    拼写变体（"React"/"fcreact"）拼出『FC 提示词却无 tools schema』的未定义行为。
+    """
+    import pytest
+    from miniagent import ToolRegistry
+
+    with pytest.raises(ValueError):
+        Agent(MockLLM([]), ToolRegistry([]), AgentConfig(mode="fcreact"))
+    with pytest.raises(ValueError):
+        Agent(MockLLM([]), ToolRegistry([]), AgentConfig(mode="React"))

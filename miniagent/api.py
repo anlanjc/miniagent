@@ -23,7 +23,8 @@ import json
 import queue  # noqa: F401  （保留 import 兼容外部引用；流式已改 asyncio.Queue）
 import threading
 import time
-from typing import Any
+from dataclasses import replace
+from typing import Any, Literal
 import uuid
 from pathlib import Path
 
@@ -40,7 +41,10 @@ STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
 class RunRequest(BaseModel):
     task: str
-    mode: str = "react"
+    # MINI-10（评审4.0）：mode 端到端契约——此前声明后整个 api.py 从不读取，客户端
+    # 传 mode 静默被忽略。None=沿用服务端配置（缺省不劫持 fc 服务端）；显式
+    # react/fc 覆盖服务端配置；白名单外 pydantic 直接 422。
+    mode: Literal["react", "fc"] | None = None
 
 
 class RunRecordStore:
@@ -166,7 +170,12 @@ def create_app(
                 agent_slots.release()
 
         try:
-            agent = Agent(CancellableLLM(), registry, config, tracers=[tracer])
+            # MINI-10（评审4.0）：客户端 mode 接线——None 沿用服务端配置，显式值覆盖。
+            # replace 共享 guard/context 等嵌套字段引用（与共享 config 行为一致）。
+            eff_config = config or AgentConfig()
+            if req.mode is not None and req.mode != eff_config.mode:
+                eff_config = replace(eff_config, mode=req.mode)
+            agent = Agent(CancellableLLM(), registry, eff_config, tracers=[tracer])
             # MA-10：运行开始即占位——GET /runs/{id} 在运行中即可读到 status=running
             records.put(run_id, "running", [], None)
             threading.Thread(target=worker, daemon=True, name=f"agent-{run_id}").start()

@@ -461,3 +461,64 @@ def test_thread_start_failure_releases_slot(monkeypatch):
     monkeypatch.undo()
     r3 = client.post("/agent/run", json={"task": "z"})
     assert r3.status_code == 200, f"槽位回收后正常请求失败: {r3.status_code}"
+
+
+# ---------- 评审 4.0 MINI-10：mode 端到端契约（req.mode 接线 + 白名单校验） ----------
+
+class RecordingMockLLM(MockLLM):
+    """记录每次 complete 收到的 tools 实参（MockLLM 只记 messages）。"""
+
+    def __init__(self, script):
+        super().__init__(script)
+        self.seen_tools = []
+
+    def complete(self, messages, tools=None):
+        self.seen_tools.append(tools)
+        return super().complete(messages, tools)
+
+
+def _mini10_client(llm, server_mode):
+    @tool
+    def add(a: int, b: int) -> str:
+        """两数相加"""
+        return str(a + b)
+
+    app = create_app(llm, ToolRegistry([add]), AgentConfig(mode=server_mode))
+    return TestClient(app)
+
+
+def test_run_request_mode_wired_to_agent():
+    """客户端显式 mode=fc 覆盖服务端 react 配置：FC 提示词 + tools schema 下发。
+
+    修复前：RunRequest.mode 声明后整个 api.py 从不读取——客户端传 mode 静默被
+    忽略，仍按服务端配置跑。
+    """
+    from miniagent.core import FC_SYSTEM
+    from miniagent import ToolCallReq
+
+    llm = RecordingMockLLM([
+        LLMResponse(tool_calls=[ToolCallReq(name="add", arguments={"a": 1, "b": 1})]),
+        LLMResponse(content="完成"),
+    ])
+    client = _mini10_client(llm, server_mode="react")
+    resp = client.post("/agent/run", json={"task": "1+1", "mode": "fc"})
+    assert resp.status_code == 200
+    assert llm.seen_tools[0] is not None, "fc 模式应下发 tools schema（修复前 mode 被静默忽略）"
+    assert llm.calls[0][0]["content"] == FC_SYSTEM, "应使用 FC 系统提示（修复前静默落 react）"
+
+
+def test_run_request_mode_default_follows_server_config():
+    """缺省（不传 mode）：沿用服务端配置——fc 服务端不被缺省值悄悄拉回 react。"""
+    llm = RecordingMockLLM([LLMResponse(content="直接回答")])
+    client = _mini10_client(llm, server_mode="fc")
+    resp = client.post("/agent/run", json={"task": "x"})
+    assert resp.status_code == 200
+    assert llm.seen_tools[0] is not None, "服务端 fc 配置缺省应保持 fc"
+
+
+def test_run_request_mode_invalid_returns_422():
+    """白名单外 mode：pydantic Literal 校验直接 422（修复前静默按服务端配置跑）。"""
+    llm = RecordingMockLLM([LLMResponse(content="x")])
+    client = _mini10_client(llm, server_mode="react")
+    resp = client.post("/agent/run", json={"task": "x", "mode": "fcreact"})
+    assert resp.status_code == 422, f"非法 mode 应 422: {resp.status_code}"
