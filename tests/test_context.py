@@ -1,7 +1,10 @@
 """上下文管理测试：预算判断、压缩触发、信息保留检查、压缩事件账目。"""
+import re
+
 from miniagent.context import (
     CompressionEvent,
     ContextConfig,
+    _transcript,
     check_preserved,
     compress_messages,
 )
@@ -171,3 +174,95 @@ def test_summary_cache_concurrent_eviction_no_crash():
         t.join(timeout=30)
     assert not errors, f"并发淘汰竞态异常: {errors[0]!r}"
     assert len(cfg.summary_cache) <= cfg.summary_memo_size, "缓存条数不得超上限"
+
+
+# ---------- [1B4-SM] MINI-12：压缩保真度评测驱动的两处真缺陷修复 ----------
+
+class _SalientMockLLM:
+    """评测同款抽取式摘要模拟器（最小版）：只回显转录中含事实标志的句子。
+
+    摘要在"它看得见的转录"内工作——转录可见性由被测代码决定，
+    用于钉住 compress_messages 的保真度链条（docs/compress_fidelity.md 口径）。
+    """
+
+    _TRIG = re.compile(r"[0-9]|[A-Za-z]{2,}-|状态|失败|错误|结论|金额|路径")
+
+    def complete(self, messages, tools=None):
+        prompt = messages[0]["content"]
+        marker = "直接输出摘要正文：\n\n"
+        hist = prompt.split(marker, 1)[1] if marker in prompt else prompt
+        sents = [s for s in re.split(r"(?<=[。！？；])", hist) if s.strip()]
+        salient = [s.strip() for s in sents if self._TRIG.search(s)]
+        return LLMResponse(content="；".join(salient) or hist[:300])
+
+    def stream(self, messages):
+        yield ""
+
+
+def test_transcript_window_keeps_tail_fact_of_long_message():
+    """MINI-12 缺陷①回归：长消息（>截断窗）尾部的关键事实必须进入摘要器可见转录。
+
+    修复前：_transcript 对每条消息无条件 [:500] 截断——长工具结果尾部内容（真实
+    工具输出里关键数字恰恰常在末尾：最终错误码/差额/延迟）对摘要器永久不可见，
+    该类事实压缩保留率恒 0（评测 tail 桶 0/20，docs/compress_fidelity.md 归因①）。
+    """
+    filler = "流程推进无异常。" * 90                    # ~630 字符纯填充
+    tail_fact = "链路末端回报：最终错误码 E-8839 已登记。"
+    content = filler + tail_fact                        # 金标位于消息尾部
+    cfg = ContextConfig(max_tokens=800, keep_recent=1, summary_max_tokens=300)
+    transcript = _transcript([{"role": "user", "content": content}], cfg)
+    assert "E-8839" in transcript, "尾部事实被 [:500] 截断，摘要器不可见"
+    assert "流程推进无异常" in transcript               # 头部仍可见
+    assert "[中段截断]" in transcript                   # 中段确实被窗口化（prompt 体量不失控）
+    assert len(transcript) < len(content) + 100         # 窗口化后转录仍受控
+
+
+def test_compress_preserves_tail_fact_of_long_tool_result():
+    """MINI-12 缺陷①端到端回归：长工具结果尾部的关键事实在压缩后仍可答、不进丢失清单。"""
+    filler = "链路巡检流程本轮无异常，各节点依次推进完毕。" * 18
+    long_obs = (
+        "Observation: " + filler
+        + "网关侧记录：本笔支付金额 1,298.50，对账一致。\n" + filler
+        + "链路末端回报：最终错误码 E-4471，状态为失败待复核。"
+    )
+    messages = [
+        {"role": "system", "content": "你是订单系统运维助手。"},
+        {"role": "user", "content": "查订单 A-20394 的支付链路日志。"},
+        {"role": "assistant", "content": "收到任务，开始拉取链路日志。"},
+        {"role": "user", "content": long_obs},
+        {"role": "assistant", "content": "已读取工具返回。"},
+        {"role": "user", "content": "把结论整理给我。"},
+    ]
+    cfg = ContextConfig(max_tokens=500, keep_recent=1, summary_max_tokens=380)
+    out, event = compress_messages(messages, _SalientMockLLM(), cfg, keywords=["E-4471"])
+    ctx = "\n".join(m["content"] for m in out if m["role"] != "system")
+    assert "E-4471" in ctx, "尾部事实在压缩后不可答（保真度缺陷未修）"
+    assert "E-4471" not in event.dropped_keys
+
+
+def test_transcript_short_message_unchanged():
+    """短消息（<头尾窗阈值）必须原样进入转录，不引入截断标记（守卫，两侧皆绿）。"""
+    content = "短消息内容，预算是 2000 元，路径 /tmp/a.txt。"
+    transcript = _transcript([{"role": "user", "content": content}], ContextConfig())
+    assert content in transcript
+    assert "[中段截断]" not in transcript
+
+
+def test_preserve_check_rescues_recent_zone_keywords():
+    """MINI-12 缺陷②回归：近窗原文保留的关键词不得误报进 dropped_keys。
+
+    修复前：check_preserved 只对照摘要文本——近窗（keep_recent）事实不进摘要、
+    以原文保留，却被判"丢失"（评测 20/20 误报，docs/compress_fidelity.md 归因②），
+    上层据此会对根本没丢的信息做无谓重试/降级。
+    """
+    messages = (
+        [{"role": "system", "content": "s"}]
+        + [{"role": "user", "content": "字" * 300}] * 6
+        + [{"role": "user", "content": "最新问题：物流单号 SF-88231 到哪了？"}]
+    )
+    llm = MockLLM([LLMResponse(content="摘要：处理过一些物流查询")])
+    cfg = ContextConfig(max_tokens=300, keep_recent=2, summary_memo_size=0)
+    out, event = compress_messages(messages, llm, cfg, keywords=["SF-88231"])
+    assert out[-1]["content"].endswith("到哪了？")          # 近窗原文确实保留
+    assert "SF-88231" not in event.dropped_keys, "近窗已保事实被误报丢失"
+    assert "SF-88231" in event.kept_keys

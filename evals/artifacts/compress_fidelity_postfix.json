@@ -1,0 +1,330 @@
+{
+  "eval": "compress_fidelity",
+  "tag": "postfix",
+  "date": "2026-11-18",
+  "caliber": "mock only：被测对象为 compress_messages 生产链路本体；摘要器=抽取式摘要模拟（对齐 SUMMARY_PROMPT 保留口径，预算内按序抽取含事实标志句子）；作答器=抽取式作答模拟（金标串在压缩后上下文可见即判可答）；保留率=压缩后可答事实点占比。数字为 mock 模拟器口径，非真模型口径。",
+  "config": {
+    "max_tokens": 800,
+    "keep_recent": 2,
+    "summary_max_tokens": 380
+  },
+  "groups": 20,
+  "facts": 80,
+  "pre_compression_retention": 1.0,
+  "overall_retention": 1.0,
+  "buckets": {
+    "recent": {
+      "retention": 1.0,
+      "total": 20,
+      "hit": 20
+    },
+    "summary/head": {
+      "retention": 1.0,
+      "total": 20,
+      "hit": 20
+    },
+    "summary/mid": {
+      "retention": 1.0,
+      "total": 20,
+      "hit": 20
+    },
+    "summary/tail": {
+      "retention": 1.0,
+      "total": 20,
+      "hit": 20
+    }
+  },
+  "tiers": {
+    "excellent>=0.90": 20,
+    "mid_0.70-0.90": 0,
+    "poor<0.70": 0
+  },
+  "preserve_check_signal": {
+    "false_positive_groups": 0,
+    "false_positives": [],
+    "missed_groups": 0,
+    "missed": []
+  },
+  "per_group": [
+    {
+      "id": "cf-01",
+      "domain": "电商订单",
+      "facts": 4,
+      "retention": 1.0,
+      "lost": [],
+      "dropped_keys_signal": [],
+      "tokens": {
+        "before": 965,
+        "after": 195,
+        "summary_in": 692,
+        "summary_out": 123
+      }
+    },
+    {
+      "id": "cf-02",
+      "domain": "内容审核",
+      "facts": 4,
+      "retention": 1.0,
+      "lost": [],
+      "dropped_keys_signal": [],
+      "tokens": {
+        "before": 1115,
+        "after": 160,
+        "summary_in": 740,
+        "summary_out": 92
+      }
+    },
+    {
+      "id": "cf-03",
+      "domain": "支付网关",
+      "facts": 4,
+      "retention": 1.0,
+      "lost": [],
+      "dropped_keys_signal": [],
+      "tokens": {
+        "before": 819,
+        "after": 143,
+        "summary_in": 685,
+        "summary_out": 80
+      }
+    },
+    {
+      "id": "cf-04",
+      "domain": "数据库变更",
+      "facts": 4,
+      "retention": 1.0,
+      "lost": [],
+      "dropped_keys_signal": [],
+      "tokens": {
+        "before": 1182,
+        "after": 145,
+        "summary_in": 735,
+        "summary_out": 81
+      }
+    },
+    {
+      "id": "cf-05",
+      "domain": "物流仓储",
+      "facts": 4,
+      "retention": 1.0,
+      "lost": [],
+      "dropped_keys_signal": [],
+      "tokens": {
+        "before": 850,
+        "after": 137,
+        "summary_in": 680,
+        "summary_out": 77
+      }
+    },
+    {
+      "id": "cf-06",
+      "domain": "客服工单",
+      "facts": 4,
+      "retention": 1.0,
+      "lost": [],
+      "dropped_keys_signal": [],
+      "tokens": {
+        "before": 1052,
+        "after": 252,
+        "summary_in": 727,
+        "summary_out": 190
+      }
+    },
+    {
+      "id": "cf-07",
+      "domain": "风控审计",
+      "facts": 4,
+      "retention": 1.0,
+      "lost": [],
+      "dropped_keys_signal": [],
+      "tokens": {
+        "before": 1275,
+        "after": 395,
+        "summary_in": 675,
+        "summary_out": 337
+      }
+    },
+    {
+      "id": "cf-08",
+      "domain": "部署发布",
+      "facts": 4,
+      "retention": 1.0,
+      "lost": [],
+      "dropped_keys_signal": [],
+      "tokens": {
+        "before": 940,
+        "after": 135,
+        "summary_in": 722,
+        "summary_out": 76
+      }
+    },
+    {
+      "id": "cf-09",
+      "domain": "财务对账",
+      "facts": 4,
+      "retention": 1.0,
+      "lost": [],
+      "dropped_keys_signal": [],
+      "tokens": {
+        "before": 801,
+        "after": 136,
+        "summary_in": 675,
+        "summary_out": 80
+      }
+    },
+    {
+      "id": "cf-10",
+      "domain": "监控告警",
+      "facts": 4,
+      "retention": 1.0,
+      "lost": [],
+      "dropped_keys_signal": [],
+      "tokens": {
+        "before": 1214,
+        "after": 241,
+        "summary_in": 719,
+        "summary_out": 184
+      }
+    },
+    {
+      "id": "cf-11",
+      "domain": "数据迁移",
+      "facts": 4,
+      "retention": 1.0,
+      "lost": [],
+      "dropped_keys_signal": [],
+      "tokens": {
+        "before": 1217,
+        "after": 388,
+        "summary_in": 676,
+        "summary_out": 334
+      }
+    },
+    {
+      "id": "cf-12",
+      "domain": "安全扫描",
+      "facts": 4,
+      "retention": 1.0,
+      "lost": [],
+      "dropped_keys_signal": [],
+      "tokens": {
+        "before": 919,
+        "after": 134,
+        "summary_in": 730,
+        "summary_out": 79
+      }
+    },
+    {
+      "id": "cf-13",
+      "domain": "配送调度",
+      "facts": 4,
+      "retention": 1.0,
+      "lost": [],
+      "dropped_keys_signal": [],
+      "tokens": {
+        "before": 947,
+        "after": 189,
+        "summary_in": 678,
+        "summary_out": 133
+      }
+    },
+    {
+      "id": "cf-14",
+      "domain": "会员营销",
+      "facts": 4,
+      "retention": 1.0,
+      "lost": [],
+      "dropped_keys_signal": [],
+      "tokens": {
+        "before": 1088,
+        "after": 386,
+        "summary_in": 716,
+        "summary_out": 334
+      }
+    },
+    {
+      "id": "cf-15",
+      "domain": "直播运营",
+      "facts": 4,
+      "retention": 1.0,
+      "lost": [],
+      "dropped_keys_signal": [],
+      "tokens": {
+        "before": 918,
+        "after": 133,
+        "summary_in": 676,
+        "summary_out": 80
+      }
+    },
+    {
+      "id": "cf-16",
+      "domain": "供应链采购",
+      "facts": 4,
+      "retention": 1.0,
+      "lost": [],
+      "dropped_keys_signal": [],
+      "tokens": {
+        "before": 915,
+        "after": 134,
+        "summary_in": 726,
+        "summary_out": 78
+      }
+    },
+    {
+      "id": "cf-17",
+      "domain": "系统巡检",
+      "facts": 4,
+      "retention": 1.0,
+      "lost": [],
+      "dropped_keys_signal": [],
+      "tokens": {
+        "before": 1216,
+        "after": 387,
+        "summary_in": 670,
+        "summary_out": 332
+      }
+    },
+    {
+      "id": "cf-18",
+      "domain": "质量测试",
+      "facts": 4,
+      "retention": 1.0,
+      "lost": [],
+      "dropped_keys_signal": [],
+      "tokens": {
+        "before": 1010,
+        "after": 135,
+        "summary_in": 723,
+        "summary_out": 77
+      }
+    },
+    {
+      "id": "cf-19",
+      "domain": "合同履约",
+      "facts": 4,
+      "retention": 1.0,
+      "lost": [],
+      "dropped_keys_signal": [],
+      "tokens": {
+        "before": 820,
+        "after": 132,
+        "summary_in": 678,
+        "summary_out": 76
+      }
+    },
+    {
+      "id": "cf-20",
+      "domain": "环境资源",
+      "facts": 4,
+      "retention": 1.0,
+      "lost": [],
+      "dropped_keys_signal": [],
+      "tokens": {
+        "before": 1132,
+        "after": 239,
+        "summary_in": 721,
+        "summary_out": 182
+      }
+    }
+  ]
+}

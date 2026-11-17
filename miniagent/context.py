@@ -33,6 +33,10 @@ class ContextConfig:
     summary_max_tokens: int = 300 # 摘要自身的长度约束（写入 prompt）
     allow_compression: bool = True  # False 时超预算直接硬截断（评测对照用）
     summary_memo_size: int = 32   # 摘要指纹缓存条数上限（0=关闭 memo）
+    # MINI-12：摘要转录的头/尾窗——长消息保留头尾、中段省略（替代旧 [:500] 截断，
+    # 让长工具结果尾部的关键事实对摘要器可见），见 _transcript 与 compress_fidelity.md
+    transcript_head: int = 420
+    transcript_tail: int = 140
     summary_cache: dict = field(default_factory=dict, compare=False, repr=False)
 
 
@@ -59,11 +63,23 @@ SUMMARY_PROMPT = (
 )
 
 
-def _transcript(history: list[dict]) -> str:
-    """摘要输入的规范文本（transcript 既是 prompt 也是 memo 指纹的输入）。"""
-    return "\n".join(
-        f"[{m.get('role')}] {(m.get('content') or '')[:500]}" for m in history
-    )
+def _transcript(history: list[dict], cfg: ContextConfig) -> str:
+    """摘要输入的规范文本（transcript 既是 prompt 也是 memo 指纹的输入）。
+
+    MINI-12（评测驱动，docs/compress_fidelity.md 归因①）：此前对每条消息无条件
+    [:500] 截断——长工具结果的尾部内容（真实工具输出里关键数字恰恰常在末尾：
+    最终错误码/差额/延迟）对摘要器永久不可见，该类事实压缩保留率恒 0（评测
+    tail 桶 0/20）。改为头尾开窗：超长消息保留 head+tail、中段以标记省略，
+    尾部事实进入可见窗；短消息原样保留；同输入仍同指纹，memo 语义不变。
+    """
+    head, tail = cfg.transcript_head, cfg.transcript_tail
+    parts = []
+    for m in history:
+        content = m.get("content") or ""
+        if len(content) > head + tail + 30:
+            content = content[:head] + "\n…[中段截断]…" + content[-tail:]
+        parts.append(f"[{m.get('role')}] {content}")
+    return "\n".join(parts)
 
 
 def summarize_history(llm: LLMProvider, history: list[dict], cfg: ContextConfig) -> tuple[str, int, int]:
@@ -71,7 +87,7 @@ def summarize_history(llm: LLMProvider, history: list[dict], cfg: ContextConfig)
 
     MockLLM 下由脚本提供确定性摘要；token 数用于把压缩开销并入预算总账（MA-7）。
     """
-    prompt = SUMMARY_PROMPT.format(limit=cfg.summary_max_tokens, history=_transcript(history))
+    prompt = SUMMARY_PROMPT.format(limit=cfg.summary_max_tokens, history=_transcript(history, cfg))
     resp = llm.complete([{"role": "user", "content": prompt}])
     return (resp.content or "").strip(), resp.tokens_in, resp.tokens_out
 
@@ -183,7 +199,7 @@ def compress_messages(
         # MA-7：按内容指纹 memo——to_summarize 不变（格式重试/写后校验重试步）
         # 不再重复调用摘要 LLM；缓存挂在 cfg 上（同一配置跨步复用），FIFO 淘汰
         if cfg.summary_memo_size > 0:
-            fingerprint = hashlib.sha1(_transcript(to_summarize).encode("utf-8")).hexdigest()
+            fingerprint = hashlib.sha1(_transcript(to_summarize, cfg).encode("utf-8")).hexdigest()
             cached = cfg.summary_cache.get(fingerprint)
         else:
             fingerprint, cached = None, None
@@ -203,6 +219,15 @@ def compress_messages(
 
         if keywords:
             event.kept_keys, event.dropped_keys = check_preserved(summary, to_summarize, keywords)
+            # MINI-12（评测驱动，docs/compress_fidelity.md 归因②）：保留检查此前只对照
+            # 摘要文本——近窗（keep_recent）事实不进摘要、以原文保留，却被误报进
+            # dropped_keys（评测 20/20 误报），上层据此会对根本没丢的信息做无谓重试/
+            # 降级。近窗原文已含的关键词从丢失清单剔除并计入 kept_keys。
+            recent_text = "\n".join((m.get("content") or "") for m in kept_recent)
+            rescued = [k for k in event.dropped_keys if k in recent_text]
+            if rescued:
+                event.dropped_keys = [k for k in event.dropped_keys if k not in rescued]
+                event.kept_keys = event.kept_keys + rescued
 
         summary_msg = {
             "role": "user",

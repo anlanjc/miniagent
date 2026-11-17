@@ -14,7 +14,8 @@
 丢失模式归因桶（事实点在数据集内按位置冻结）：
 - summary/head：任务陈述内（截断窗内，对照桶）
 - summary/mid ：长工具结果中段（截断窗内，对照桶）
-- summary/tail：长工具结果尾部（现行 _transcript [:500] 截断窗外——真缺陷暴露桶）
+- summary/tail：长工具结果尾部（MINI-12 前 _transcript [:500] 截断窗外——真缺陷暴露桶，
+  修复后落入 transcript_tail 尾窗）
 - recent      ：近窗原文保留区（keep_recent，理论必保桶）
 
 保留率分档：≥0.90 优 / 0.70~0.90 中 / <0.70 差（按组）。
