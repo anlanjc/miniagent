@@ -111,3 +111,19 @@ cd miniagent
   实例内有写锁）；miniagent 层的缺口在**跨实例**（每次 make_memory_tools 新建实例），
   红绿演示以跨实例并发 + TOCTOU 窗口放大完成（红：target_role 落 2 行；绿：1 行）。
 - **逐条讲解**：docs/fix_explainer_2026-11-09.md（现象/根因/修法/回归/面试讲法/关联八股）。
+
+## 9. 压缩保真度评测+评测驱动修复批（[1B4-SM] 会话 2026-11-18）
+
+- **MINI-11 评测落地**：`evals/compress_fidelity.jsonl`（20 组长对话 × 4 事实点 = 80 点，
+  `scripts/build_compress_fidelity.py` 确定性生成 + 7 项构建期自检）；
+  `scripts/eval_compress.py` 抽取式摘要模拟器（对齐 SUMMARY_PROMPT 保留口径）+
+  抽取式作答金标判分。**基线 mock 口径：压缩后总体保留率 75.00%**（压缩前 100%），
+  桶归因 summary/tail **0%（0/20）** vs head/mid/recent 100% 对照；保留检查误报 20 条。
+  报告：`docs/compress_fidelity.md`（丢失模式三归因）。
+- **MINI-12 评测驱动修复**（4 项回归先红后绿）：①`_transcript` 无条件 [:500] 截断 →
+  `transcript_head=420/transcript_tail=140` 头尾开窗（长工具结果尾部关键事实对摘要器
+  可见，tail 桶 0%→100%）；②保留检查补看近窗（近窗原文已保关键词不再误报
+  dropped_keys，20→0）。**postfix：总体保留率 100.00%（80/80）**，20 组分档全部
+  中→优；③预算压力归因为潜伏项（本配置未兑现，报告§五诚实注记）。
+- **终态**：全量 **171 passed**（167 基线零破坏）；README/PROJECT_BOOK 测试数口径
+  167→171 同步（实跑为准，续 MINI-4/MINI-10 先例）。
