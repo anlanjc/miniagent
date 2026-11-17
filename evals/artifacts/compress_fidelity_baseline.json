@@ -1,0 +1,511 @@
+{
+  "eval": "compress_fidelity",
+  "tag": "baseline",
+  "date": "2026-11-18",
+  "caliber": "mock only：被测对象为 compress_messages 生产链路本体；摘要器=抽取式摘要模拟（对齐 SUMMARY_PROMPT 保留口径，预算内按序抽取含事实标志句子）；作答器=抽取式作答模拟（金标串在压缩后上下文可见即判可答）；保留率=压缩后可答事实点占比。数字为 mock 模拟器口径，非真模型口径。",
+  "config": {
+    "max_tokens": 800,
+    "keep_recent": 2,
+    "summary_max_tokens": 380
+  },
+  "groups": 20,
+  "facts": 80,
+  "pre_compression_retention": 1.0,
+  "overall_retention": 0.75,
+  "buckets": {
+    "recent": {
+      "retention": 1.0,
+      "total": 20,
+      "hit": 20
+    },
+    "summary/head": {
+      "retention": 1.0,
+      "total": 20,
+      "hit": 20
+    },
+    "summary/mid": {
+      "retention": 1.0,
+      "total": 20,
+      "hit": 20
+    },
+    "summary/tail": {
+      "retention": 0.0,
+      "total": 20,
+      "hit": 0
+    }
+  },
+  "tiers": {
+    "excellent>=0.90": 0,
+    "mid_0.70-0.90": 20,
+    "poor<0.70": 0
+  },
+  "preserve_check_signal": {
+    "false_positive_groups": 20,
+    "false_positives": [
+      {
+        "group": "cf-01",
+        "key": "tracking_no"
+      },
+      {
+        "group": "cf-02",
+        "key": "archive_time"
+      },
+      {
+        "group": "cf-03",
+        "key": "refund_no"
+      },
+      {
+        "group": "cf-04",
+        "key": "change_no"
+      },
+      {
+        "group": "cf-05",
+        "key": "wave_no"
+      },
+      {
+        "group": "cf-06",
+        "key": "escalation"
+      },
+      {
+        "group": "cf-07",
+        "key": "case_no"
+      },
+      {
+        "group": "cf-08",
+        "key": "release_no"
+      },
+      {
+        "group": "cf-09",
+        "key": "voucher"
+      },
+      {
+        "group": "cf-10",
+        "key": "duty_group"
+      },
+      {
+        "group": "cf-11",
+        "key": "rollback"
+      },
+      {
+        "group": "cf-12",
+        "key": "report_no"
+      },
+      {
+        "group": "cf-13",
+        "key": "shift"
+      },
+      {
+        "group": "cf-14",
+        "key": "approval"
+      },
+      {
+        "group": "cf-15",
+        "key": "review_no"
+      },
+      {
+        "group": "cf-16",
+        "key": "po_no"
+      },
+      {
+        "group": "cf-17",
+        "key": "inspect_no"
+      },
+      {
+        "group": "cf-18",
+        "key": "bug_no"
+      },
+      {
+        "group": "cf-19",
+        "key": "amendment"
+      },
+      {
+        "group": "cf-20",
+        "key": "window"
+      }
+    ],
+    "missed_groups": 0,
+    "missed": []
+  },
+  "per_group": [
+    {
+      "id": "cf-01",
+      "domain": "电商订单",
+      "facts": 4,
+      "retention": 0.75,
+      "lost": [
+        "err_code"
+      ],
+      "dropped_keys_signal": [
+        "E-4471",
+        "SF-88231"
+      ],
+      "tokens": {
+        "before": 965,
+        "after": 169,
+        "summary_in": 640,
+        "summary_out": 97
+      }
+    },
+    {
+      "id": "cf-02",
+      "domain": "内容审核",
+      "facts": 4,
+      "retention": 0.75,
+      "lost": [
+        "reject_rate"
+      ],
+      "dropped_keys_signal": [
+        "3.8%",
+        "23:00"
+      ],
+      "tokens": {
+        "before": 1115,
+        "after": 138,
+        "summary_in": 684,
+        "summary_out": 70
+      }
+    },
+    {
+      "id": "cf-03",
+      "domain": "支付网关",
+      "facts": 4,
+      "retention": 0.75,
+      "lost": [
+        "diff"
+      ],
+      "dropped_keys_signal": [
+        "-37.20",
+        "R-55210"
+      ],
+      "tokens": {
+        "before": 819,
+        "after": 123,
+        "summary_in": 632,
+        "summary_out": 60
+      }
+    },
+    {
+      "id": "cf-04",
+      "domain": "数据库变更",
+      "facts": 4,
+      "retention": 0.75,
+      "lost": [
+        "lock_wait"
+      ],
+      "dropped_keys_signal": [
+        "2.4s",
+        "CHG-7741"
+      ],
+      "tokens": {
+        "before": 1182,
+        "after": 125,
+        "summary_in": 680,
+        "summary_out": 61
+      }
+    },
+    {
+      "id": "cf-05",
+      "domain": "物流仓储",
+      "facts": 4,
+      "retention": 0.75,
+      "lost": [
+        "loss"
+      ],
+      "dropped_keys_signal": [
+        "0.7%",
+        "W-3391"
+      ],
+      "tokens": {
+        "before": 850,
+        "after": 118,
+        "summary_in": 625,
+        "summary_out": 58
+      }
+    },
+    {
+      "id": "cf-06",
+      "domain": "客服工单",
+      "facts": 4,
+      "retention": 0.75,
+      "lost": [
+        "csat"
+      ],
+      "dropped_keys_signal": [
+        "4.2 分",
+        "ESC-118"
+      ],
+      "tokens": {
+        "before": 1052,
+        "after": 230,
+        "summary_in": 672,
+        "summary_out": 168
+      }
+    },
+    {
+      "id": "cf-07",
+      "domain": "风控审计",
+      "facts": 4,
+      "retention": 0.75,
+      "lost": [
+        "false_rate"
+      ],
+      "dropped_keys_signal": [
+        "6.3%",
+        "CT-77"
+      ],
+      "tokens": {
+        "before": 1275,
+        "after": 373,
+        "summary_in": 620,
+        "summary_out": 315
+      }
+    },
+    {
+      "id": "cf-08",
+      "domain": "部署发布",
+      "facts": 4,
+      "retention": 0.75,
+      "lost": [
+        "p95"
+      ],
+      "dropped_keys_signal": [
+        "831ms",
+        "REL-508"
+      ],
+      "tokens": {
+        "before": 940,
+        "after": 117,
+        "summary_in": 671,
+        "summary_out": 59
+      }
+    },
+    {
+      "id": "cf-09",
+      "domain": "财务对账",
+      "facts": 4,
+      "retention": 0.75,
+      "lost": [
+        "fee"
+      ],
+      "dropped_keys_signal": [
+        "216.40",
+        "V-6021"
+      ],
+      "tokens": {
+        "before": 801,
+        "after": 115,
+        "summary_in": 621,
+        "summary_out": 59
+      }
+    },
+    {
+      "id": "cf-10",
+      "domain": "监控告警",
+      "facts": 4,
+      "retention": 0.75,
+      "lost": [
+        "recover_min"
+      ],
+      "dropped_keys_signal": [
+        "14 分钟",
+        "D-09"
+      ],
+      "tokens": {
+        "before": 1214,
+        "after": 219,
+        "summary_in": 663,
+        "summary_out": 162
+      }
+    },
+    {
+      "id": "cf-11",
+      "domain": "数据迁移",
+      "facts": 4,
+      "retention": 0.75,
+      "lost": [
+        "diff_cnt"
+      ],
+      "dropped_keys_signal": [
+        "18 条",
+        "RB-091"
+      ],
+      "tokens": {
+        "before": 1217,
+        "after": 368,
+        "summary_in": 619,
+        "summary_out": 314
+      }
+    },
+    {
+      "id": "cf-12",
+      "domain": "安全扫描",
+      "facts": 4,
+      "retention": 0.75,
+      "lost": [
+        "fix_rate"
+      ],
+      "dropped_keys_signal": [
+        "82%",
+        "SEC-450"
+      ],
+      "tokens": {
+        "before": 919,
+        "after": 114,
+        "summary_in": 674,
+        "summary_out": 59
+      }
+    },
+    {
+      "id": "cf-13",
+      "domain": "配送调度",
+      "facts": 4,
+      "retention": 0.75,
+      "lost": [
+        "ontime"
+      ],
+      "dropped_keys_signal": [
+        "91.5%",
+        "DS-77"
+      ],
+      "tokens": {
+        "before": 947,
+        "after": 169,
+        "summary_in": 622,
+        "summary_out": 113
+      }
+    },
+    {
+      "id": "cf-14",
+      "domain": "会员营销",
+      "facts": 4,
+      "retention": 0.75,
+      "lost": [
+        "cvr"
+      ],
+      "dropped_keys_signal": [
+        "5.6%",
+        "AP-312"
+      ],
+      "tokens": {
+        "before": 1088,
+        "after": 368,
+        "summary_in": 661,
+        "summary_out": 315
+      }
+    },
+    {
+      "id": "cf-15",
+      "domain": "直播运营",
+      "facts": 4,
+      "retention": 0.75,
+      "lost": [
+        "frame_drop"
+      ],
+      "dropped_keys_signal": [
+        "1.9%",
+        "RV-63"
+      ],
+      "tokens": {
+        "before": 918,
+        "after": 113,
+        "summary_in": 620,
+        "summary_out": 59
+      }
+    },
+    {
+      "id": "cf-16",
+      "domain": "供应链采购",
+      "facts": 4,
+      "retention": 0.75,
+      "lost": [
+        "delay_days"
+      ],
+      "dropped_keys_signal": [
+        "到货延迟 3 天",
+        "PO-9951"
+      ],
+      "tokens": {
+        "before": 915,
+        "after": 114,
+        "summary_in": 669,
+        "summary_out": 57
+      }
+    },
+    {
+      "id": "cf-17",
+      "domain": "系统巡检",
+      "facts": 4,
+      "retention": 0.75,
+      "lost": [
+        "io_wait"
+      ],
+      "dropped_keys_signal": [
+        "6.8%",
+        "IN-205"
+      ],
+      "tokens": {
+        "before": 1216,
+        "after": 368,
+        "summary_in": 616,
+        "summary_out": 312
+      }
+    },
+    {
+      "id": "cf-18",
+      "domain": "质量测试",
+      "facts": 4,
+      "retention": 0.75,
+      "lost": [
+        "pass_rate"
+      ],
+      "dropped_keys_signal": [
+        "94.2%",
+        "BG-778"
+      ],
+      "tokens": {
+        "before": 1010,
+        "after": 116,
+        "summary_in": 668,
+        "summary_out": 58
+      }
+    },
+    {
+      "id": "cf-19",
+      "domain": "合同履约",
+      "facts": 4,
+      "retention": 0.75,
+      "lost": [
+        "penalty"
+      ],
+      "dropped_keys_signal": [
+        "0.05%/日",
+        "AM-3"
+      ],
+      "tokens": {
+        "before": 820,
+        "after": 113,
+        "summary_in": 624,
+        "summary_out": 58
+      }
+    },
+    {
+      "id": "cf-20",
+      "domain": "环境资源",
+      "facts": 4,
+      "retention": 0.75,
+      "lost": [
+        "pkt_loss"
+      ],
+      "dropped_keys_signal": [
+        "0.4%",
+        "MW-11"
+      ],
+      "tokens": {
+        "before": 1132,
+        "after": 219,
+        "summary_in": 666,
+        "summary_out": 162
+      }
+    }
+  ]
+}
