@@ -522,3 +522,119 @@ def test_run_request_mode_invalid_returns_422():
     client = _mini10_client(llm, server_mode="react")
     resp = client.post("/agent/run", json={"task": "x", "mode": "fcreact"})
     assert resp.status_code == 422, f"非法 mode 应 422: {resp.status_code}"
+
+
+# ---------- MINI-15（TAKEOVER N2）：runs 记录 SQLite 持久化 ----------
+
+def _make_db_client(script, db_path):
+    @tool
+    def add(a: int, b: int) -> str:
+        """两数相加"""
+        return str(a + b)
+
+    llm = MockLLM(script)
+    app = create_app(llm, ToolRegistry([add]), AgentConfig(mode="react"),
+                     record_db_path=str(db_path))
+    return TestClient(app), llm
+
+
+def _final_run_id(resp) -> str:
+    done_line = [l for l in resp.text.splitlines()
+                 if l.startswith("data:") and "final" in l][-1]
+    return json.loads(done_line[5:])["run_id"]
+
+
+def test_runs_persist_across_restart(tmp_path):
+    """TAKEOVER N2 验收：重启（全新 app 实例 + 全新 client，同一 db 文件）后
+    GET /runs/{id} 仍可读——内存 LRU/TTL 语义不变，查不到回 SQLite 档案层。"""
+    db = tmp_path / "runs.db"
+    client1, _ = _make_db_client([react_final("重启后仍在")], db)
+    run_id = _final_run_id(client1.post("/agent/run", json={"task": "x"}))
+
+    client2, _ = _make_db_client([], db)   # "重启"：另一份 app/client，同库
+    detail = client2.get(f"/runs/{run_id}")
+    assert detail.status_code == 200, f"重启后应仍可查: {detail.status_code}"
+    body = detail.json()
+    assert body["status"] == "completed"
+    assert [e["type"] for e in body["events"]] == ["thought", "final"]
+    assert body["tokens_in"] > 0
+    # 库里查不到的 id 仍是 404（契约不变）
+    assert client2.get("/runs/no-such-run").status_code == 404
+
+
+def test_interrupted_running_swept_to_error_on_restart(tmp_path):
+    """重启清扫：上次进程带着在跑（running）任务被杀 → 新进程改判 error，
+    事件留痕可归因。谎报 running 比 404 更糟。"""
+    from miniagent.api import RunArchive
+
+    db = tmp_path / "runs.db"
+    arch = RunArchive(str(db))
+    arch.put("lost-run", "running",
+             [{"type": "thought", "payload": "半句话", "step": 0}], None)
+    arch.close()
+
+    client, _ = _make_db_client([], db)
+    body = client.get("/runs/lost-run").json()
+    assert body["status"] == "error", f"重启后 running 应改判 error: {body}"
+    assert body["events"] and body["events"][0]["type"] == "thought"
+
+
+def test_archive_fifo_prune(tmp_path):
+    """档案行数上限：超出 max_rows FIFO 淘汰最旧（持久化 ≠ 无限留存）。"""
+    from miniagent.api import RunArchive
+
+    arch = RunArchive(str(tmp_path / "runs.db"), max_rows=3)
+    for i in range(5):
+        arch.put(f"r{i}", "completed", [], {"n": i})
+    assert arch.get("r0") is None and arch.get("r1") is None
+    assert arch.get("r4") is not None
+    arch.close()
+
+
+def test_disconnect_cancellation_stops_worker_before_next_llm_call():
+    """TAKEOVER N2 断连取消端到端：客户端断开 → 协作式取消标志置位 → worker
+    在下一次 LLM 调用入口止损（LLMError）→ status=error 且 LLM 实际只被调用
+    2 次（止损发生在第 3 次调用之前，不再为已离开的客户端烧 token）。"""
+    import threading
+
+    gate = threading.Event()
+
+    class GatedLLM(MockLLM):
+        def __init__(self, script):
+            super().__init__(script)
+            self._n = 0
+
+        def complete(self, messages, tools=None):
+            self._n += 1
+            if self._n == 2:
+                gate.wait(timeout=5)   # 第二次调用被门控拖住，等断连
+            return super().complete(messages, tools)
+
+    @tool
+    def add(a: int, b: int) -> str:
+        """两数相加"""
+        return str(a + b)
+
+    llm = GatedLLM([react_step("一", "add", {"a": 1, "b": 2}),
+                    react_step("二", "add", {"a": 3, "b": 4}),
+                    react_final("不会到这里")])
+    app = create_app(llm, ToolRegistry([add]), AgentConfig(mode="react"))
+    c1, c2 = TestClient(app), TestClient(app)
+
+    run_id = None
+    with c1.stream("POST", "/agent/run", json={"task": "1+2"}) as resp:
+        buf = ""
+        for chunk in resp.iter_raw():
+            buf += chunk.decode("utf-8", errors="replace")
+            if run_id is None and "event: run" in buf and "data: " in buf:
+                data_part = buf.split("event: run", 1)[1].split("data: ", 1)[1]
+                run_id = json.loads(data_part.split("\n", 1)[0])["run_id"]
+            if run_id is not None and '"observation"' in buf:
+                break   # worker 已阻塞在第二次（被门控的）LLM 调用，此刻断开
+    assert run_id, "未收到 run 帧"
+    gate.set()      # worker 从门控醒来走完第二次调用，第三次调用入口被取消
+    body = _poll_run(c2, run_id)
+    assert body.get("status") == "error", f"断连后应协作式取消: {body}"
+    assert not any(e["type"] == "final" for e in body["events"])
+    assert len(llm.calls) == 2, (
+        f"止损应在第 3 次 LLM 调用之前（实际 {len(llm.calls)} 次）")

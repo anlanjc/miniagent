@@ -6,6 +6,8 @@ POST /agent/run  → SSE 逐事件推送（真流式：Agent 在后台线程跑�
 GET  /runs/{id}  → 该次运行的完整事件与 token 账目（含 status: running/completed/
                    error；不存在或已过期的 id 返回 404——评审 2.0 MA-10：
                    记账从 gen 移到 worker，错误与断连运行的记录不再丢失）。
+                   MINI-15：create_app(record_db_path=...) 启用 SQLite 写穿透后，
+                   重启进程仍可查（内存 LRU+TTL 语义不变，查不到回库读取）。
 
 并发与内存边界（评审 2.0 MA-4）：
 - 生成器是 async 的：不再阻塞 anyio 线程池 token——旧版同步生成器阻塞在
@@ -21,6 +23,7 @@ import asyncio
 import collections
 import json
 import queue  # noqa: F401  （保留 import 兼容外部引用；流式已改 asyncio.Queue）
+import sqlite3
 import threading
 import time
 from dataclasses import replace
@@ -99,6 +102,80 @@ class RunRecordStore:
             return {"status": rec["status"], "events": rec["events"], "tokens": rec["tokens"]}
 
 
+class RunArchive:
+    """运行记录的 SQLite 落盘层（MINI-15 / TAKEOVER N2：runs 持久化）。
+
+    内存 RunRecordStore 的语义（LRU+TTL、running 豁免）不动——本层只负责
+    "重启后 GET /runs 仍可读"：worker 写记录时写穿透落库，内存查不到时回库
+    读取并回填热缓存。状态持久化是 Harness 的份内事（腾讯 Agent Harness 岗
+    JD 原文关键词），也是 checkpoint（单 run 续跑）之外 run 册子的对偶能力：
+    checkpoint 管"任务从哪一步继续"，这里管"历史运行查得到"。
+
+    诚实边界：
+    - 重启时 status="running" 的库内记录统一清为 status="error"——重启即中断，
+      谎报 running 比 404 更糟；被清记录事件原样保留可归因。
+    - 库行数有上限（FIFO 淘汰最旧），持久化不等于无限留存。
+    - 断连取消是协作式（CancellableLLM），进程级硬死时最后一条记录可能停在
+      running——由下一次启动的中断清扫收口，不丢只改判。
+    """
+
+    def __init__(self, db_path: str | Path, max_rows: int = 1000):
+        self._max = max(1, max_rows)
+        self._lock = threading.Lock()
+        self._conn = sqlite3.connect(str(db_path), check_same_thread=False)
+        self._conn.execute(
+            "CREATE TABLE IF NOT EXISTS runs ("
+            "run_id TEXT PRIMARY KEY, status TEXT, events TEXT, tokens TEXT,"
+            "updated REAL)"
+        )
+        self._conn.commit()
+        # 启动清扫：上次进程的在跑任务已随进程死去，改判 error（事件留痕可归因）
+        cur = self._conn.execute("UPDATE runs SET status='error' WHERE status='running'")
+        if cur.rowcount:
+            self._conn.commit()
+
+    def put(self, run_id: str, status: str, events: list, tokens: dict | None) -> None:
+        row = (
+            run_id, status,
+            json.dumps(events, ensure_ascii=False, default=str),
+            json.dumps(tokens, ensure_ascii=False) if tokens else None,
+            time.time(),
+        )
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO runs (run_id, status, events, tokens, updated) "
+                "VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(run_id) DO UPDATE SET status=excluded.status, "
+                "events=excluded.events, tokens=excluded.tokens, updated=excluded.updated",
+                row,
+            )
+            self._conn.execute(
+                "DELETE FROM runs WHERE run_id NOT IN "
+                "(SELECT run_id FROM runs ORDER BY updated DESC LIMIT ?)",
+                (self._max,),
+            )
+            self._conn.commit()
+
+    def get(self, run_id: str) -> dict | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT status, events, tokens FROM runs WHERE run_id=?", (run_id,)
+            ).fetchone()
+        if row is None:
+            return None
+        status, events, tokens = row
+        try:
+            events = json.loads(events or "[]")
+            tokens = json.loads(tokens) if tokens else None
+        except ValueError:
+            events, tokens = [], None
+        return {"status": status, "events": events, "tokens": tokens}
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
+
 def create_app(
     llm: LLMProvider,
     registry: ToolRegistry,
@@ -106,9 +183,33 @@ def create_app(
     max_concurrent_agents: int = 8,
     record_max_entries: int = 128,
     record_ttl_seconds: float = 1800.0,
+    record_db_path: str | Path | None = None,
+    record_archive_max_rows: int = 1000,
 ) -> FastAPI:
     app = FastAPI(title="miniagent")
     records = RunRecordStore(record_max_entries, record_ttl_seconds)
+    # MINI-15：record_db_path 给定即启用 SQLite 落盘（重启可查）；缺省 None
+    # 保持纯内存（零行为变化，存量测试口径不动）。
+    archive = (RunArchive(record_db_path, record_archive_max_rows)
+               if record_db_path else None)
+
+    def record_put(run_id: str, status: str, events: list, tokens: dict | None) -> None:
+        records.put(run_id, status, events, tokens)
+        if archive is not None:
+            archive.put(run_id, status, events, tokens)
+
+    def record_get(run_id: str) -> dict | None:
+        rec = records.get(run_id)
+        if rec is not None:
+            return rec
+        if archive is None:
+            return None
+        rec = archive.get(run_id)
+        if rec is not None:
+            # 回填热缓存（put 会刷新 _ts，回填条目重新获得一个完整 TTL 窗口）
+            records.put(run_id, rec["status"], rec["events"], rec["tokens"])
+        return rec
+
     agent_slots = threading.Semaphore(max(1, max_concurrent_agents))
 
     @app.post("/agent/run")
@@ -154,17 +255,24 @@ def create_app(
             try:
                 result = agent.run(req.task, run_id=run_id)
                 # MA-10：记账在 worker 完成/异常时统一写——客户端断连（gen 不再被
-                # 消费）不再导致成功运行或崩溃运行的记录永久丢失
-                records.put(
-                    run_id, "completed",
+                # 消费）不再导致成功运行或崩溃运行的记录永久丢失。
+                # MINI-15 语义修正：run() 正常返回 ≠ 任务完成——协作式取消
+                # （stopped_reason=llm_error）、死循环/步数/token 预算熔断都走
+                # "内部捕获后正常返回"路径，此前一律记 completed（真相只在
+                # stopped_reason 字段里）。status 按是否完成落册，细因看
+                # stopped_reason。
+                status = ("completed" if result.stopped_reason == "completed"
+                          else "error")
+                record_put(
+                    run_id, status,
                     [json.loads(e.to_json()) for e in result.events],
                     {"tokens_in": result.tokens_in, "tokens_out": result.tokens_out,
                      "steps": result.steps, "stopped_reason": result.stopped_reason},
                 )
                 _post("__done__", result)
             except Exception as e:  # noqa: BLE001 - 后台线程错误转 error 帧不崩连接
-                records.put(run_id, "error",
-                            [json.loads(e.to_json()) for e in events], None)
+                record_put(run_id, "error",
+                           [json.loads(e.to_json()) for e in events], None)
                 _post("__error__", e)
             finally:
                 agent_slots.release()
@@ -177,7 +285,7 @@ def create_app(
                 eff_config = replace(eff_config, mode=req.mode)
             agent = Agent(CancellableLLM(), registry, eff_config, tracers=[tracer])
             # MA-10：运行开始即占位——GET /runs/{id} 在运行中即可读到 status=running
-            records.put(run_id, "running", [], None)
+            record_put(run_id, "running", [], None)
             threading.Thread(target=worker, daemon=True, name=f"agent-{run_id}").start()
         except Exception as e:
             # MINI-2（评审4.0）：acquire 之后、worker 真正接管之前的任何失败
@@ -186,7 +294,7 @@ def create_app(
             # 泄漏累计 max_concurrent_agents 次后 /agent/run 永久 429，只能重启
             # 进程。worker 未启动（start 失败即未运行），此处 release 无双重归还。
             agent_slots.release()
-            records.put(run_id, "error", [], None)
+            record_put(run_id, "error", [], None)
             raise HTTPException(
                 status_code=500,
                 detail=f"agent 运行启动失败（槽位已回收，run {run_id} 已记 error）: {e}",
@@ -231,8 +339,9 @@ def create_app(
 
     @app.get("/runs/{run_id}")
     def get_run(run_id: str):
-        # MA-10：对不存在/已过期的 id 返回 404——恒 200+events:[] 是不可证伪的假契约
-        rec = records.get(run_id)
+        # MA-10：对不存在/已过期的 id 返回 404——恒 200+events:[] 是不可证伪的假契约。
+        # MINI-15：内存（LRU+TTL）查不到时回 SQLite 档案层读取（重启后仍可查）。
+        rec = record_get(run_id)
         if rec is None:
             raise HTTPException(status_code=404, detail=f"运行记录不存在或已过期: {run_id}")
         out = {"run_id": run_id, "status": rec["status"], "events": rec["events"]}
