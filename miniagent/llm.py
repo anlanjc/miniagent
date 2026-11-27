@@ -19,9 +19,15 @@ class LLMError(RuntimeError):
 
 @dataclass
 class ToolCallReq:
-    """模型发起的一次工具调用请求。"""
+    """模型发起的一次工具调用请求。
+
+    id：OpenAI 协议里模型为每次 tool_calls 分配的标识（严格 role:"tool" 回填时
+    tool 响应必须以 tool_call_id 原样带回）。MockLLM 脚本不携带 id——主循环对
+    id 为空的请求合成确定性 id（call_<run_id>_<step>_<序号>），测试断言可复现。
+    """
     name: str
     arguments: dict
+    id: str | None = None
 
 
 @dataclass
@@ -130,6 +136,7 @@ class OpenAICompatibleLLM:
                 ToolCallReq(
                     name=c["function"]["name"],
                     arguments=json.loads(c["function"]["arguments"] or "{}"),
+                    id=c.get("id"),
                 )
                 for c in msg.get("tool_calls") or []
             ]

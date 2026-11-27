@@ -26,6 +26,27 @@ def react_final(answer: str) -> LLMResponse:
     return LLMResponse(content=f"Thought: 已完成\nFinal Answer: {answer}")
 
 
+def assert_fc_pairs_valid(messages: list[dict]) -> None:
+    """严格 fc 协议配对不变量：每个 assistant.tool_calls 之后必须紧邻与之一一
+    对应的 role:"tool" 响应（id 集合相等、数量相等）；不允许孤儿 tool 响应。
+    供严格协议与压缩原子性的测试共用（MINI-14）。"""
+    i = 0
+    while i < len(messages):
+        m = messages[i]
+        if m.get("role") == "assistant" and m.get("tool_calls"):
+            ids = [c["id"] for c in m["tool_calls"]]
+            j = i + 1
+            got: list[str] = []
+            while j < len(messages) and messages[j].get("role") == "tool":
+                got.append(messages[j].get("tool_call_id"))
+                j += 1
+            assert got == ids, f"tool 响应与 tool_calls 不配对: {ids} vs {got}"
+            i = j
+        else:
+            assert m.get("role") != "tool", "孤儿 tool 响应（前面没有配对的调用头）"
+            i += 1
+
+
 @pytest.fixture
 def registry() -> ToolRegistry:
     @tool

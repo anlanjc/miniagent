@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import threading
 from dataclasses import dataclass, field
 
@@ -63,6 +64,20 @@ SUMMARY_PROMPT = (
 )
 
 
+def estimate_message_tokens(m: dict) -> int:
+    """消息级 token 估算：content + tool_calls 结构都计入。
+
+    严格 fc 协议（MINI-14）后，assistant 的动作以 tool_calls 结构承载（content
+    可为 None）——只按 content 估算会把动作消息当"免费"，预算账目失真（压缩
+    触发时机/兜底截断的判断都基于这套估算）。
+    """
+    est = estimate_tokens(m.get("content") or "")
+    calls = m.get("tool_calls")
+    if calls:
+        est += estimate_tokens(json.dumps(calls, ensure_ascii=False, default=str))
+    return est
+
+
 def _transcript(history: list[dict], cfg: ContextConfig) -> str:
     """摘要输入的规范文本（transcript 既是 prompt 也是 memo 指纹的输入）。
 
@@ -71,15 +86,61 @@ def _transcript(history: list[dict], cfg: ContextConfig) -> str:
     最终错误码/差额/延迟）对摘要器永久不可见，该类事实压缩保留率恒 0（评测
     tail 桶 0/20）。改为头尾开窗：超长消息保留 head+tail、中段以标记省略，
     尾部事实进入可见窗；短消息原样保留；同输入仍同指纹，memo 语义不变。
+    MINI-14：严格 fc 协议的 assistant 动作在 tool_calls 结构里（content 为
+    None）——transcript 渲染调用清单，摘要器才能看到"做过什么动作"。
     """
     head, tail = cfg.transcript_head, cfg.transcript_tail
     parts = []
     for m in history:
         content = m.get("content") or ""
+        calls = m.get("tool_calls")
+        if calls:
+            rendered = "; ".join(
+                f"{c.get('function', {}).get('name')}({c.get('function', {}).get('arguments')})"
+                for c in calls if isinstance(c, dict)
+            )
+            content = (content + " " if content else "") + f"[调用工具 {rendered}]"
         if len(content) > head + tail + 30:
             content = content[:head] + "\n…[中段截断]…" + content[-tail:]
         parts.append(f"[{m.get('role')}] {content}")
     return "\n".join(parts)
+
+
+def _group_spans(msgs: list[dict]) -> list[tuple[int, int]]:
+    """fc 原子组区间：assistant.tool_calls 与其后连续的 role:"tool" 响应。
+
+    严格协议要求每个 tool_calls 都有匹配的 tool 响应且顺序紧邻——压缩（切分
+    近窗/兜底丢弃）不得拆开组内成员，否则严格端点直接 400。返回 [s, e) 区间
+    列表（只含组，散消息不产生区间）。
+    """
+    spans: list[tuple[int, int]] = []
+    i, n = 0, len(msgs)
+    while i < n:
+        if msgs[i].get("role") == "assistant" and msgs[i].get("tool_calls"):
+            j = i + 1
+            while j < n and msgs[j].get("role") == "tool":
+                j += 1
+            spans.append((i, j))
+            i = j
+        else:
+            i += 1
+    return spans
+
+
+def _split_keep_recent(rest: list[dict], keep_recent: int) -> tuple[list[dict], list[dict]]:
+    """近窗切分：从尾部保留 ≥ keep_recent 条，但切点不得落入 fc 原子组内部。
+
+    切点落在组内时扩到组头之前（整组进近窗）——保证 to_summarize 与
+    kept_recent 两段的 fc 配对各自完整。
+    """
+    if len(rest) <= keep_recent:
+        return [], list(rest)
+    cut = len(rest) - keep_recent
+    for s, e in _group_spans(rest):
+        if s < cut < e:
+            cut = s
+            break
+    return rest[:cut], rest[cut:]
 
 
 def summarize_history(llm: LLMProvider, history: list[dict], cfg: ContextConfig) -> tuple[str, int, int]:
@@ -116,7 +177,7 @@ def _fit_to_budget(new_messages: list[dict], cfg: ContextConfig,
     """
 
     def est(msgs: list[dict]) -> int:
-        return sum(estimate_tokens(m.get("content") or "") for m in msgs)
+        return sum(estimate_message_tokens(m) for m in msgs)
 
     def is_summary(m: dict) -> bool:
         return (m.get("content") or "").startswith("[历史摘要]")
@@ -125,12 +186,23 @@ def _fit_to_budget(new_messages: list[dict], cfg: ContextConfig,
     body = [m for m in new_messages if m.get("role") != "system"]
     if est(sys_msgs) > cfg.max_tokens:
         return new_messages
-    # ① 丢最旧的非摘要原文（至少给最近原文留一条，不丢光）
+    # ① 丢最旧的非摘要原文（至少给最近原文留一条，不丢光）。
+    # MINI-14：丢的若是 fc 原子组成员（assistant.tool_calls / role:"tool"），整组丢
+    # ——拆组会产生"有 tool 响应无调用头"或反向的孤儿消息，严格端点 400。
     while (len([m for m in body if not is_summary(m)]) > 1
            and est(sys_msgs) + est(body) > cfg.max_tokens):
-        dropped = body.pop(next(i for i, m in enumerate(body) if not is_summary(m)))
-        head = (dropped.get("content") or "")[:20]
-        event.dropped_keys.append(f"[压缩兜底硬丢] {dropped.get('role')}: {head}…")
+        idx = next(i for i, m in enumerate(body) if not is_summary(m))
+        span = next(((s, e) for s, e in _group_spans(body) if s <= idx < e), None)
+        if span is None:
+            victims = [(idx, body[idx])]
+            del body[idx]
+        else:
+            s, e = span
+            victims = list(enumerate(body[s:e]))
+            del body[s:e]
+        for _, dropped in victims:
+            head = (dropped.get("content") or "")[:20]
+            event.dropped_keys.append(f"[压缩兜底硬丢] {dropped.get('role')}: {head}…")
     # ② 只剩一条原文仍超：摘要让出份额，原文截断到剩余预算
     if (est(sys_msgs) + est(body) > cfg.max_tokens
             and any(not is_summary(m) for m in body)):
@@ -167,7 +239,7 @@ def compress_messages(
     返回 (新消息列表, CompressionEvent 或 None)。事件携带摘要调用的 token 开销
     （summary_tokens_in/out，MA-7），由主循环并入预算总账。
     """
-    total = sum(estimate_tokens(m.get("content") or "") for m in messages)
+    total = sum(estimate_message_tokens(m) for m in messages)
     if total <= cfg.max_tokens:
         return messages, None
 
@@ -176,8 +248,8 @@ def compress_messages(
 
     system = [m for m in messages if m.get("role") == "system"]
     rest = [m for m in messages if m.get("role") != "system"]
-    to_summarize = rest[:-cfg.keep_recent] if len(rest) > cfg.keep_recent else []
-    kept_recent = rest[-cfg.keep_recent:] if len(rest) > cfg.keep_recent else rest
+    # MINI-14：近窗切分避开 fc 原子组（严格协议配对完整性，见 _split_keep_recent）
+    to_summarize, kept_recent = _split_keep_recent(rest, cfg.keep_recent)
 
     # 硬截断模式（评测对照组）：丢掉中段历史，不做摘要，信息直接丢失
     if not cfg.allow_compression:
@@ -186,7 +258,7 @@ def compress_messages(
             dropped_keys=list(keywords or []),
         )
         new_messages = _fit_to_budget(system + kept_recent, cfg, event)
-        event.after_tokens = sum(estimate_tokens(m.get("content") or "") for m in new_messages)
+        event.after_tokens = sum(estimate_message_tokens(m) for m in new_messages)
         return new_messages, event
 
     event = CompressionEvent(
@@ -239,5 +311,5 @@ def compress_messages(
 
     event.summary_tokens_in, event.summary_tokens_out = s_in, s_out
     new_messages = _fit_to_budget(new_messages, cfg, event)
-    event.after_tokens = sum(estimate_tokens(m.get("content") or "") for m in new_messages)
+    event.after_tokens = sum(estimate_message_tokens(m) for m in new_messages)
     return new_messages, event

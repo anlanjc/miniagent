@@ -193,6 +193,28 @@ def _parse_react(text: str) -> tuple[str | None, ToolCallReq | None]:
     return None, None
 
 
+def _call_ids(reqs: list[ToolCallReq], run_id: str, step: int) -> list[str]:
+    """严格协议的 tool_call id：优先用模型自带的 id（tool 响应必须原样带回
+    tool_call_id，严格端点按 id 配对）；MockLLM 等无 id 来源时合成确定性 id
+    （call_<run_id>_<step>_<序号>），测试断言可复现。"""
+    return [r.id or f"call_{run_id}_{step:03d}_{i}" for i, r in enumerate(reqs)]
+
+
+def _assistant_tool_calls_msg(reqs: list[ToolCallReq], ids: list[str],
+                              content: str | None = None) -> dict:
+    """OpenAI 规范的 assistant.tool_calls 消息（MINI-14 严格 fc 协议）。"""
+    return {
+        "role": "assistant",
+        "content": content,
+        "tool_calls": [
+            {"id": cid, "type": "function",
+             "function": {"name": r.name,
+                          "arguments": json.dumps(r.arguments, ensure_ascii=False)}}
+            for cid, r in zip(ids, reqs)
+        ],
+    }
+
+
 def _normalize_outcome(oc: ToolOutcome) -> tuple[str, str]:
     """MA-5（评审 2.0）：失败观察值（工具错误/并行超时）在发射前归一为 [工具错误] 前缀。
 
@@ -514,13 +536,18 @@ class Agent:
                     if cfg.mode == "react":
                         messages.append({"role": "assistant", "content": mirror_text})
                     else:
-                        messages.append({
-                            "role": "assistant",
-                            "content": json.dumps(
-                                {"tool_calls": [{"name": r.name, "arguments": r.arguments}
-                                                for r in reqs]},
-                                ensure_ascii=False),
-                        })
+                        # MINI-14 严格协议：本步请求未执行，但裸 assistant.tool_calls
+                        # 后接 user 消息会被严格端点 400——为每个请求补一条说明
+                        # "未执行"的 tool 响应，保持配对完整后再回灌提醒
+                        ids = _call_ids(reqs, run_id, step)
+                        messages.append(_assistant_tool_calls_msg(reqs, ids))
+                        for cid in ids:
+                            messages.append({
+                                "role": "tool", "tool_call_id": cid,
+                                "content": "[死循环护栏] 本次调用未执行：检测到连续"
+                                           "重复调用，结果已丢弃。请更换方法或给出"
+                                           "Final Answer。",
+                            })
                     messages.append({"role": "user",
                                      "content": LOOP_REMINDER.format(n=cfg.guard.loop_window)})
                     # 提醒步计入步数账：max_steps 仍兜底总 LLM 轮数（预算不被提醒绕过）
@@ -558,19 +585,20 @@ class Agent:
                     # react 消息镜像（ADR-9 补记）：回灌模型的真实文本而非合成的 FC JSON——
                     # 消息史不再"教"模型 FC 格式（串扰的深层根因）
                     messages.append({"role": "assistant", "content": mirror_text})
-                for req, oc in zip(batch, outcomes):
-                    obs, etype = _normalize_outcome(oc)
-                    self._emit(events, etype, obs, step, messages)
-                    if cfg.mode != "react":
-                        messages.append({
-                            "role": "assistant",
-                            "content": json.dumps(
-                                {"tool_calls": [{"name": r.name, "arguments": r.arguments}
-                                                for r in batch]},
-                                ensure_ascii=False),
-                        })
-                    messages.append({"role": "user",
-                                     "content": f"Observation: {obs}{recovery_note or ''}"})
+                    for req, oc in zip(batch, outcomes):
+                        obs, etype = _normalize_outcome(oc)
+                        self._emit(events, etype, obs, step, messages)
+                        messages.append({"role": "user",
+                                         "content": f"Observation: {obs}{recovery_note or ''}"})
+                else:
+                    # MINI-14 严格协议：单条 assistant.tool_calls + 按序 N 条 tool 响应
+                    ids = _call_ids(batch, run_id, step)
+                    messages.append(_assistant_tool_calls_msg(batch, ids))
+                    for (req, oc), cid in zip(zip(batch, outcomes), ids):
+                        obs, etype = _normalize_outcome(oc)
+                        self._emit(events, etype, obs, step, messages)
+                        messages.append({"role": "tool", "tool_call_id": cid,
+                                         "content": obs})
             elif cfg.mode == "react":
                 messages.append({"role": "assistant", "content": mirror_text})
                 for req in batch:
@@ -578,16 +606,17 @@ class Agent:
                     messages.append({"role": "user",
                                      "content": f"Observation: {observation}{recovery_note or ''}"})
             else:
-                assistant_calls = []
-                for req in batch:
+                # MINI-14 严格 role:"tool" 协议（TAKEOVER N1，PROJECT_BOOK §6 唯一
+                # 遗留项）：单条 assistant.tool_calls + 每请求一条 tool 响应（OpenAI
+                # 规范），替代旧的"逐步回填合成 JSON 文本"简化约定——旧约定下多请求
+                # 批会产生重复 assistant 消息且无 tool_call_id 配对，严格端点拒绝。
+                # react 文本镜像不动（ADR-9 结论保持）。
+                ids = _call_ids(batch, run_id, step)
+                messages.append(_assistant_tool_calls_msg(batch, ids, content=resp.content))
+                for req, cid in zip(batch, ids):
                     observation = self._execute_tool(req, step, events, messages)
-                    assistant_calls.append({"name": req.name, "arguments": req.arguments})
-                    messages.append({
-                        "role": "assistant",
-                        "content": json.dumps({"tool_calls": assistant_calls}, ensure_ascii=False),
-                    })
-                    messages.append({"role": "user",
-                                     "content": f"Observation: {observation}{recovery_note or ''}"})
+                    messages.append({"role": "tool", "tool_call_id": cid,
+                                     "content": observation})
 
             step += 1
             if self.checkpoint:

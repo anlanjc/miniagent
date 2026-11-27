@@ -17,7 +17,7 @@ from miniagent.core import (
     AgentEvent,
 )
 from miniagent.tools import resolve_under
-from tests.conftest import react_final, react_step
+from tests.conftest import assert_fc_pairs_valid, react_final, react_step
 
 
 def fs_registry(tmp_path):
@@ -263,16 +263,112 @@ def test_hallucination_mirror_sanitized(registry):
     assert "Action: echo" in assistants[0]
 
 
-def test_fc_mode_mirror_unchanged(registry):
-    # fc 模式保持合成 JSON 镜像（与原生 tool_calls 语义一致），零行为变化
+def test_fc_mode_strict_tool_protocol(registry):
+    # MINI-14（TAKEOVER N1）：fc 回填改严格 role:"tool" 协议——单条 assistant.tool_calls
+    # （id/type/function 结构）+ 配对的 role:"tool" 响应，替代旧的合成 JSON 文本约定
     llm = MockLLM([
         LLMResponse(tool_calls=[ToolCallReq(name="add", arguments={"a": 1, "b": 2})]),
         LLMResponse(content="3"),
     ])
     result = run(llm, registry, AgentConfig(mode="fc"))
     assert result.final == "3"
-    assistants = _assistant_contents(llm.calls[1])
-    assert len(assistants) == 1 and '"tool_calls"' in assistants[0]
+    history = llm.calls[1]
+    assert_fc_pairs_valid(history)
+    heads = [m for m in history if m.get("role") == "assistant" and m.get("tool_calls")]
+    assert len(heads) == 1
+    call = heads[0]["tool_calls"][0]
+    assert call["type"] == "function"
+    assert call["function"]["name"] == "add"
+    assert json.loads(call["function"]["arguments"]) == {"a": 1, "b": 2}
+    tool_msgs = [m for m in history if m.get("role") == "tool"]
+    assert len(tool_msgs) == 1
+    assert tool_msgs[0]["tool_call_id"] == call["id"]
+    assert tool_msgs[0]["content"] == "3"
+    # fc 模式不再有 "Observation: " 文本约定（react 模式保留，ADR-9 结论不动）
+    assert not any("Observation:" in (m.get("content") or "") for m in history)
+
+
+def test_fc_mode_model_call_id_roundtrips(registry):
+    # 模型自带 id 时必须原样回传（严格端点按 tool_call_id 配对）
+    llm = MockLLM([
+        LLMResponse(tool_calls=[ToolCallReq(name="add", arguments={"a": 1, "b": 2},
+                                            id="call_model_42")]),
+        LLMResponse(content="3"),
+    ])
+    run(llm, registry, AgentConfig(mode="fc"))
+    tool_msgs = [m for m in llm.calls[1] if m.get("role") == "tool"]
+    assert tool_msgs and tool_msgs[0]["tool_call_id"] == "call_model_42"
+
+
+def test_fc_batch_single_head_ordered_tool_results(registry):
+    # 一条响应携带 2 个 tool_calls：单条 assistant 调用头 + 按序 2 条 tool 响应
+    # （旧约定会产生 2 条重复 assistant 消息）
+    llm = MockLLM([
+        LLMResponse(tool_calls=[
+            ToolCallReq(name="add", arguments={"a": 1, "b": 2}),
+            ToolCallReq(name="echo", arguments={"text": "hi"}),
+        ]),
+        LLMResponse(content="完成"),
+    ])
+    run(llm, registry, AgentConfig(mode="fc"))
+    history = llm.calls[1]
+    assert_fc_pairs_valid(history)
+    heads = [m for m in history if m.get("role") == "assistant" and m.get("tool_calls")]
+    assert len(heads) == 1 and len(heads[0]["tool_calls"]) == 2
+    tool_contents = [m["content"] for m in history if m.get("role") == "tool"]
+    assert tool_contents == ["3", "hi"]
+
+
+def test_fc_loop_reminder_stage1_keeps_pairing(registry):
+    # 两段式护栏第一阶段（fc 模式）：未执行的请求也要有配对的 tool 响应
+    # （裸 assistant.tool_calls 后接 user 提醒会被严格端点 400）
+    from miniagent.guard import GuardConfig
+
+    step = LLMResponse(tool_calls=[ToolCallReq(name="echo", arguments={"text": "x"})])
+    llm = MockLLM([step, step, step, LLMResponse(content="改对了")])
+    cfg = AgentConfig(mode="fc", guard=GuardConfig(loop_window=3, max_steps=10))
+    result = Agent(llm, registry, cfg).run("测试任务")
+    assert result.final == "改对了"
+    # 提醒轮（第 4 次调用收到的现场）配对完整，且 tool 响应说明"未执行"
+    reminder_view = llm.calls[3]
+    assert_fc_pairs_valid(reminder_view)
+    tool_contents = [m["content"] for m in reminder_view if m.get("role") == "tool"]
+    assert any("未执行" in c for c in tool_contents)
+    assert any("连续" in (m.get("content") or "") and m.get("role") == "user"
+               for m in reminder_view)
+
+
+def test_fc_compression_preserves_pair_atomicity():
+    # 严格协议 × 上下文压缩的正交性：压缩切分近窗、兜底丢弃都不得拆开原子组
+    # （compress_messages 直接测——core 集成路径由上面配对断言覆盖）
+    from miniagent import ContextConfig
+    from miniagent.context import compress_messages
+
+    def pair(step_no: int, body: str) -> list[dict]:
+        return [
+            {"role": "assistant", "content": None,
+             "tool_calls": [{"id": f"call_{step_no}", "type": "function",
+                             "function": {"name": "search",
+                                          "arguments": json.dumps({"q": body[:8]})}}]},
+            {"role": "tool", "tool_call_id": f"call_{step_no}", "content": body},
+        ]
+
+    long_body = "检索结果：" + "、".join(f"事实{i}甲" for i in range(60))
+    messages = (
+        [{"role": "system", "content": "sys"}]
+        + [{"role": "user", "content": "任务"}]
+        + pair(1, long_body) + pair(2, long_body)
+        + [{"role": "user", "content": "继续"}]
+        + pair(3, long_body) + pair(4, long_body)
+    )
+    summarizer = MockLLM([LLMResponse(content="[历史摘要] 已完成前两步检索")])
+    cfg = ContextConfig(max_tokens=900, keep_recent=2)
+    new_messages, event = compress_messages(messages, summarizer, cfg)
+    assert event is not None and event.summarized_count >= 1
+    assert_fc_pairs_valid(new_messages)
+    # 压缩确实发生了（消息数变少 / 出现历史摘要），且 tool 事实没有以孤儿形态残留
+    assert any((m.get("content") or "").startswith("[历史摘要]") for m in new_messages)
+    assert_fc_pairs_valid(messages)  # 入参不被修改
 
 
 # ---------- 评审 2.0 MA-5：并行超时观察值不得充当写后校验凭证 ----------
