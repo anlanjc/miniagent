@@ -56,7 +56,7 @@ def test_compress_fidelity_check_flags_tail_bucket(tmp_path):
 def test_trajectory_check_flags_partial_pass():
     gate.FAILURES.clear()
     orig = json.loads
-    json.loads = lambda *a, **k: {"summary": {"pass": "11/12", "gate": False}}
+    json.loads = lambda *a, **k: {"summary": {"pass": "13/14", "gate": False}}
     try:
         gate.check_trajectory()
     finally:

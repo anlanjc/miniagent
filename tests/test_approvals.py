@@ -230,7 +230,8 @@ def test_fc_parallel_batch_each_decided():
     result = agent.run("清空 t1 和 t2")
     t.join()
     assert result.stopped_reason == "completed"
-    assert calls == ["t1", "t2"]
+    # 并行批的执行顺序取决于线程调度，顺序无关断言（先前 == ["t1","t2"] 是真 flake）
+    assert sorted(calls) == ["t1", "t2"]
     assert len([e for e in hub.log if e["approved"]]) == 2
 
 

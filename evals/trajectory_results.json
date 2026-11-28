@@ -1,6 +1,6 @@
 {
   "summary": {
-    "pass": "12/12",
+    "pass": "14/14",
     "gate": true
   },
   "rows": [
@@ -385,6 +385,68 @@
           "index": 13,
           "type": "final",
           "contains": "3776"
+        }
+      ],
+      "missed": [],
+      "forbidden_hits": [],
+      "stopped_ok": true
+    },
+    {
+      "task": "traj13_审批批准执行轨迹",
+      "ok": true,
+      "stopped": "completed",
+      "steps": 1,
+      "tokens_in": 519,
+      "expected_hits": [
+        {
+          "index": 1,
+          "type": "tool_call",
+          "contains": "purge"
+        },
+        {
+          "index": 2,
+          "type": "observation",
+          "contains": "已清空 demo"
+        },
+        {
+          "index": 4,
+          "type": "final"
+        }
+      ],
+      "missed": [],
+      "forbidden_hits": [],
+      "stopped_ok": true
+    },
+    {
+      "task": "traj14_审批拒绝改道轨迹",
+      "ok": true,
+      "stopped": "completed",
+      "steps": 2,
+      "tokens_in": 863,
+      "expected_hits": [
+        {
+          "index": 1,
+          "type": "tool_call",
+          "contains": "purge"
+        },
+        {
+          "index": 2,
+          "type": "permission_denied",
+          "contains": "演示库禁止清空"
+        },
+        {
+          "index": 4,
+          "type": "tool_call",
+          "contains": "search"
+        },
+        {
+          "index": 5,
+          "type": "observation",
+          "contains": "6300"
+        },
+        {
+          "index": 7,
+          "type": "final"
         }
       ],
       "missed": [],

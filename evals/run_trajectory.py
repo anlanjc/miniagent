@@ -3,10 +3,11 @@
 与 run_eval.py 的分工：run_eval 判**最终产物**（文件内容/事实引用），
 本评测判**过程轨迹**——工具调用的选择、顺序与关键参数是否符合预期，
 以及"正确止损"（死循环/预算耗尽时终止本身就是正确行为）。
-覆盖 12 条机制路径：正常三步 / 未命中改道 / 计算器拒绝自纠 / 写文件越界拒绝 /
+覆盖 14 条机制路径：正常三步 / 未命中改道 / 计算器拒绝自纠 / 写文件越界拒绝 /
 DynamicRule 危险升级（permission_denied）/ MCP 桥接工具（真子进程 stdio）/
 fc 并行批 / 死循环止损 / 写后校验拦截 / 协议串扰容错 / 幻觉 Observation 防御 /
-压缩保真（compression 事件入轨迹）。
+压缩保真（compression 事件入轨迹）/ 异步人工审批批准（挂起-决议-恢复）/
+审批拒绝改道（拒绝理由回灌，副作用不落地）。
 
 判分语义：
 - expected：事件**子序列**匹配（{type, contains?} 逐项按序出现，中间允许无关事件）
@@ -22,11 +23,13 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from miniagent import Agent, AgentConfig, LLMResponse, MockLLM, ToolRegistry, tool
+from miniagent import Agent, AgentConfig, ApprovalHub, LLMResponse, MockLLM, ToolRegistry, tool
 from miniagent.context import ContextConfig
 from miniagent.llm import estimate_tokens
 from miniagent.mcp_client import McpClient, StdioMcpTransport, register_mcp_tools
@@ -293,6 +296,65 @@ def traj12_compress_fidelity(registry, llm):
     return agent.run("检索富士山海拔，换算 3776*2 写入 t12.txt")
 
 
+# ---- MINI-30：异步人工审批轨迹（挂起-决议-恢复，Hub 与副作用经状态表交给 check）----
+
+_APPROVAL_STATE: dict[str, dict] = {}
+
+
+def _approval_resolver(hub: ApprovalHub, approved: bool) -> None:
+    """人工决议的替身：pending 出现即按给定方向决议（死线 5s 防挂死）。"""
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        pend = hub.pending()
+        if pend:
+            hub.resolve(pend[0]["key"], approved,
+                        "" if approved else "演示库禁止清空")
+            return
+        time.sleep(0.01)
+
+
+def _purge_registry(tmp, key: str):
+    """build_tools（search/calc/write_file）+ 危险 purge 工具；副作用记账入状态表。"""
+    reg = build_tools(tmp)
+    calls: list[str] = []
+
+    @tool
+    def purge(table: str) -> str:
+        """危险：清空数据库表"""
+        calls.append(table)
+        return f"已清空 {table}"
+
+    reg.register(purge)
+    _APPROVAL_STATE[key] = {"calls": calls}
+    return reg
+
+
+def traj13_approval_approved(registry, llm):
+    tmp = _clean_tmp("traj13")
+    reg = _purge_registry(tmp, "traj13")   # 先建状态表条目（calls），再挂 hub
+    hub = ApprovalHub(timeout=5.0)
+    _APPROVAL_STATE["traj13"]["hub"] = hub
+    gate = ToolGate(PermissionConfig(default=Permission.READ,
+                                     classifications={"purge": Permission.DANGEROUS}),
+                    confirmer=hub.confirm)
+    threading.Thread(target=_approval_resolver, args=(hub, True), daemon=True).start()
+    agent = Agent(llm, reg, AgentConfig(mode="react"), gate=gate)
+    return agent.run("清空 demo 表并报告结果")
+
+
+def traj14_approval_deny_adapt(registry, llm):
+    tmp = _clean_tmp("traj14")
+    reg = _purge_registry(tmp, "traj14")   # 先建状态表条目（calls），再挂 hub
+    hub = ApprovalHub(timeout=5.0)
+    _APPROVAL_STATE["traj14"]["hub"] = hub
+    gate = ToolGate(PermissionConfig(default=Permission.READ,
+                                     classifications={"purge": Permission.DANGEROUS}),
+                    confirmer=hub.confirm)
+    threading.Thread(target=_approval_resolver, args=(hub, False), daemon=True).start()
+    agent = Agent(llm, reg, AgentConfig(mode="react"), gate=gate)
+    return agent.run("清空 demo 表（审批会拒绝，应改道检索）")
+
+
 TRAJECTORY_TASKS: list[dict] = [
     dict(
         name="traj01_正常三步轨迹",
@@ -518,6 +580,45 @@ TRAJECTORY_TASKS: list[dict] = [
         forbid=[{"type": "error"}],
         stopped="completed",
         check=lambda r, tmp: "3776" in (r.final or ""),
+    ),
+    dict(
+        name="traj13_审批批准执行轨迹",
+        build=traj13_approval_approved,
+        llm=lambda: MockLLM([
+            react_step("清空演示库", "purge", {"table": "demo"}),
+            react_final("demo 表已清空"),
+        ]),
+        expected=[
+            {"type": "tool_call", "contains": "purge"},
+            {"type": "observation", "contains": "已清空 demo"},
+            {"type": "final"},
+        ],
+        forbid=[{"type": "permission_denied"}, {"type": "error"}],
+        stopped="completed",
+        check=lambda r, tmp: (
+            _APPROVAL_STATE["traj13"]["calls"] == ["demo"]
+            and _APPROVAL_STATE["traj13"]["hub"].log[0]["approved"] is True),
+    ),
+    dict(
+        name="traj14_审批拒绝改道轨迹",
+        build=traj14_approval_deny_adapt,
+        llm=lambda: MockLLM([
+            react_step("清空演示库", "purge", {"table": "demo"}),
+            react_step("清空被拒，改走只读检索", "search", {"query": "长江"}),
+            react_final("清空被审批拒绝（理由：演示库禁止清空），改为检索：长江全长约 6300 公里"),
+        ]),
+        expected=[
+            {"type": "tool_call", "contains": "purge"},
+            {"type": "permission_denied", "contains": "演示库禁止清空"},
+            {"type": "tool_call", "contains": "search"},
+            {"type": "observation", "contains": "6300"},
+            {"type": "final"},
+        ],
+        forbid=[{"type": "error"}],
+        stopped="completed",
+        check=lambda r, tmp: (
+            _APPROVAL_STATE["traj14"]["calls"] == []
+            and _APPROVAL_STATE["traj14"]["hub"].log[0]["approved"] is False),
     ),
 ]
 
