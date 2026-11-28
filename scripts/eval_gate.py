@@ -35,7 +35,10 @@ def run_step(label: str, cmd: list[str]) -> None:
 
 def check_eval_results() -> None:
     data = json.loads((EVALS / "eval_results.json").read_text(encoding="utf-8"))
-    expect = {"A_无预算上限": 1.0, "B_滚动摘要压缩": 1.0, "C_硬截断": 10 / 12}
+    # 期望值与产物同口径：eval_results.json 的 success_rate 经 round(., 4) 落盘，
+    # 期望值必须同样取整（10/12 全精度 0.8333...3 ≠ 0.8333——门禁首演即自证会红）
+    expect = {"A_无预算上限": 1.0, "B_滚动摘要压缩": 1.0,
+              "C_硬截断": round(10 / 12, 4)}
     for cond in data["summary"]:
         name, rate = cond["condition"], cond["success_rate"]
         want = expect.get(name)

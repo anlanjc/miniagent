@@ -18,7 +18,7 @@ def test_run_eval_check_flags_drift():
     fake = {"summary": [
         {"condition": "A_无预算上限", "success_rate": 1.0},
         {"condition": "B_滚动摘要压缩", "success_rate": 11 / 12},   # 劣化
-        {"condition": "C_硬截断", "success_rate": 10 / 12},
+        {"condition": "C_硬截断", "success_rate": round(10 / 12, 4)},
     ]}
     orig = json.loads
     json.loads = lambda *a, **k: fake   # noqa: N806 测试内就地打桩
@@ -74,7 +74,7 @@ def test_green_path_records_no_failures(tmp_path):
     fake = {"summary": [
         {"condition": "A_无预算上限", "success_rate": 1.0},
         {"condition": "B_滚动摘要压缩", "success_rate": 1.0},
-        {"condition": "C_硬截断", "success_rate": 10 / 12},
+        {"condition": "C_硬截断", "success_rate": round(10 / 12, 4)},
     ]}
     orig = json.loads
     json.loads = lambda *a, **k: fake
