@@ -267,7 +267,8 @@ def create_app(
                     run_id, status,
                     [json.loads(e.to_json()) for e in result.events],
                     {"tokens_in": result.tokens_in, "tokens_out": result.tokens_out,
-                     "steps": result.steps, "stopped_reason": result.stopped_reason},
+                     "steps": result.steps, "stopped_reason": result.stopped_reason,
+                     "timings": result.timings},
                 )
                 _post("__done__", result)
             except Exception as e:  # noqa: BLE001 - 后台线程错误转 error 帧不崩连接
@@ -336,6 +337,46 @@ def create_app(
                 cancelled.set()
 
         return StreamingResponse(gen(), media_type="text/event-stream")
+
+    @app.get("/runs/{run_id}/trace")
+    def get_run_trace(run_id: str):
+        """步级耗时归因（MINI-18）：LLM 慢还是工具慢还是压缩频繁，一眼看穿。
+
+        归因三段来自 core 的步级 timings（perf_counter 实测，非事件时间戳推算
+        ——Windows 上 time.time() 粒度 ~15ms，量不了单次调用）；timeline 是
+        事件序列的截断视图（payload 限 120 字符，明细走 /runs/{id}）。
+        """
+        rec = record_get(run_id)
+        if rec is None:
+            raise HTTPException(status_code=404, detail=f"运行记录不存在或已过期: {run_id}")
+        tokens = rec["tokens"] or {}
+        timings: list[dict] = tokens.get("timings") or []
+
+        def _sum(key: str) -> float:
+            return round(sum(t.get(key) or 0.0 for t in timings), 2)
+
+        llm_ms, tools_ms, compress_ms = _sum("llm_ms"), _sum("tools_ms"), _sum("compress_ms")
+        total = round(llm_ms + tools_ms + compress_ms, 2)
+        parts = {"llm": llm_ms, "tools": tools_ms, "compress": compress_ms}
+        attribution = {
+            "llm_ms": llm_ms, "tools_ms": tools_ms, "compress_ms": compress_ms,
+            "total_ms": total,
+            "llm_pct": round(llm_ms / total * 100, 1) if total else None,
+            "tools_pct": round(tools_ms / total * 100, 1) if total else None,
+            "compress_pct": round(compress_ms / total * 100, 1) if total else None,
+            "bottleneck": max(parts, key=lambda k: parts[k]) if total else None,
+        }
+        timeline = [
+            {"type": e.get("type"), "step": e.get("step"),
+             "payload": (e.get("payload") or "")[:120], "ts": e.get("ts")}
+            for e in rec["events"]
+        ]
+        return {
+            "run_id": run_id, "status": rec["status"],
+            "steps": tokens.get("steps"), "stopped_reason": tokens.get("stopped_reason"),
+            "iterations": len(timings), "attribution": attribution,
+            "timings": timings, "timeline": timeline,
+        }
 
     @app.get("/runs/{run_id}")
     def get_run(run_id: str):

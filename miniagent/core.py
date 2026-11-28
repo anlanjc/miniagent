@@ -102,6 +102,10 @@ class AgentResult:
     tokens_out: int
     run_id: str
     stopped_reason: str = "completed"   # completed / max_steps / loop_detected / llm_error
+    # MINI-18：每次 LLM 迭代一张耗时记录（compress/llm/tools 三段毫秒数 + outcome）
+    # ——长程任务变慢的归因（LLM 慢还是工具慢还是压缩频繁）从"事件时间线人肉推"
+    # 变成结构化数据，api 层 /runs/{id}/trace 直接消费
+    timings: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -399,11 +403,29 @@ class Agent:
         parse_retries = 0
         claim_retries = 0
         loop_reminder_given = False   # MINI-7：两段式护栏——提醒每 run 只发一次
+        # MINI-18：步级耗时归因——每次 LLM 迭代一张记录（压缩/LLM/工具三段 + outcome）
+        timings: list[dict] = []
+        rec: dict | None = None
+
+        def _open_rec(step_no: int, compress_ms: float) -> None:
+            nonlocal rec
+            rec = {"step": step_no, "compress_ms": round(compress_ms, 2),
+                   "llm_ms": None, "tools_ms": None, "outcome": "in_flight"}
+
+        def _close_rec(outcome: str) -> None:
+            nonlocal rec
+            if rec is None:
+                rec = {"step": step, "compress_ms": 0.0,
+                       "llm_ms": None, "tools_ms": None}
+            rec["outcome"] = outcome
+            timings.append(rec)
+            rec = None
 
         while True:
             # token 预算熔断：预算耗尽且尚未拿到 Final Answer 时，不再发起新的 LLM 调用
             if (cfg.guard.max_total_tokens is not None
                     and tokens_in + tokens_out >= cfg.guard.max_total_tokens):
+                _close_rec("token_budget")
                 self._emit(events, "error",
                            f"token 预算熔断：已用 {tokens_in + tokens_out}（上限 "
                            f"{cfg.guard.max_total_tokens}），尚未得到 Final Answer，停止调用",
@@ -411,9 +433,12 @@ class Agent:
                 stop_reason = "token_budget"
                 break
             # 上下文预算：超了就压缩（压缩事件进事件流，账目可见）
+            _t0 = time.perf_counter()
             messages, comp = compress_messages(
                 messages, self.summarizer, cfg.context, cfg.compress_keywords
             )
+            compress_ms = (time.perf_counter() - _t0) * 1000
+            _open_rec(step, compress_ms)
             if comp is not None:
                 # MA-7：摘要调用的 token 开销并入预算总账——max_total_tokens 熔断
                 # 覆盖压缩开销（否则压缩调用绕过熔断，真模型下成本失控）
@@ -425,6 +450,7 @@ class Agent:
                            f"丢失关键词: {comp.dropped_keys or '无'}",
                            step, messages)
 
+            _t0 = time.perf_counter()
             try:
                 schemas = (ToolRegistry(self.gate.visible_tools(self.registry)).openai_schemas()
                            if self.gate is not None else self.registry.openai_schemas())
@@ -433,9 +459,12 @@ class Agent:
                     tools=schemas if cfg.mode == "fc" else None,
                 )
             except LLMError as e:
+                rec["llm_ms"] = round((time.perf_counter() - _t0) * 1000, 2)
+                _close_rec("llm_error")
                 self._emit(events, "error", str(e), step, messages)
                 stop_reason = "llm_error"
                 break
+            rec["llm_ms"] = round((time.perf_counter() - _t0) * 1000, 2)
 
             tokens_in += resp.tokens_in
             tokens_out += resp.tokens_out
@@ -495,9 +524,11 @@ class Agent:
             if not ok:  # react 模式格式不合法 → 回灌纠错，最多 2 次
                 parse_retries += 1
                 if parse_retries > 2:
+                    _close_rec("parse_exhausted")
                     stop_reason = "llm_error"
                     self._emit(events, "error", "连续 3 次格式不合法，终止", step, messages)
                     break
+                _close_rec("parse_retry")
                 messages.append({"role": "user", "content": PARSE_RETRY_HINT})
                 continue
             parse_retries = 0
@@ -508,6 +539,7 @@ class Agent:
                 unbacked = _unbacked_write_claims(final, events)
                 if unbacked and claim_retries < CLAIM_VERIFY_MAX_RETRIES:
                     claim_retries += 1
+                    _close_rec("claim_verify")
                     self._emit(events, "recovery",
                                f"写后校验拦截：final 声称已写入 {unbacked}，"
                                "但事件流中无对应的成功工具调用，回灌纠错",
@@ -521,6 +553,7 @@ class Agent:
                     self._emit(events, "error",
                                f"写后校验重试超限仍未通过（声称写入 {unbacked}），"
                                "按原样接受 final，交由结果文件判分", step, messages)
+                _close_rec("final")
                 self._emit(events, "final", final, step, messages)
                 break
 
@@ -570,15 +603,19 @@ class Agent:
                         self._emit(events, "error",
                                    f"步数熔断：已 {step} 步未完成"
                                    f"（max_steps={cfg.guard.max_steps}）", step, messages)
+                        _close_rec("max_steps")
                         stop_reason = "max_steps"
                         break
+                    _close_rec("loop_reminder")
                     continue
                 # 两段式第二阶段：提醒后仍判环 → 终止
                 self._emit(events, "error",
                            LOOP_REMINDER.format(n=cfg.guard.loop_window), step, messages)
+                _close_rec("loop_detected")
                 stop_reason = "loop_detected"
                 break
 
+            _t0 = time.perf_counter()
             if cfg.parallel_tools is not None and len(batch) > 1:
                 # 并行批（ADR-8）：tool_call 事件先成组发出，观察值按请求顺序成组回灌；
                 # 事件序与串行的交错序不同，但消息序列的 (assistant, observation) 配对不变
@@ -629,6 +666,7 @@ class Agent:
                     observation = self._execute_tool(req, step, events, messages)
                     messages.append({"role": "tool", "tool_call_id": cid,
                                      "content": observation})
+            rec["tools_ms"] = round((time.perf_counter() - _t0) * 1000, 2)
 
             step += 1
             if self.checkpoint:
@@ -637,10 +675,13 @@ class Agent:
                 self._emit(events, "error",
                            f"步数熔断：已 {step} 步未完成（max_steps={cfg.guard.max_steps}）",
                            step, messages)
+                _close_rec("max_steps")
                 stop_reason = "max_steps"
                 break
+            _close_rec("tools")
 
         return AgentResult(
             final=final, events=events, steps=step, tokens_in=tokens_in,
             tokens_out=tokens_out, run_id=run_id, stopped_reason=stop_reason,
+            timings=timings,
         )

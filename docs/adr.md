@@ -142,3 +142,23 @@
 - **后果**：2 个回归测试（嵌套对象执行成功 / 尾部自造文本不进参数），全量 195 绿；
   react 解析器对嵌套参数与串扰 JSON 的行为对齐（`_extract_fc_json_calls` 本就用
   raw_decode）。发现渠道本身是个好故事：跨仓 demo 的真实数据形态当测试用例。
+
+## ADR-11 为什么耗时归因用步级实测三段而不是事件时间戳差分（2026-11-28，MINI-18）
+
+- **背景**：面试六连答 #6 "长程任务变慢怎么归因"此前只有叙事（"看事件时间线分清
+  工具慢还是 LLM 慢"）没有实现——事件带 ts，但 Windows 上 time.time() 粒度
+  ~15ms，单次 LLM 调用几百 ms 才勉强可测，一次工具调用几十 ms 直接淹没在粒度里。
+- **决策**：主循环每次 LLM 迭代产生一张 timings 记录：compress_ms / llm_ms /
+  tools_ms 三段用 time.perf_counter 实测（纳秒级单调时钟），outcome 标注迭代
+  结局（tools / final / parse_retry / claim_verify / loop_reminder /
+  loop_detected / token_budget / llm_error / max_steps / parse_exhausted）。
+  AgentResult.timings 进 tokens 账目 → SQLite 持久化 → `GET /runs/{id}/trace`
+  端点输出归因三段 + 占比 + bottleneck 结论 + 截断 timeline。
+- **备选与放弃**：①事件 ts 差分——粒度不够（见上）且事件类型与"嫌疑"不是一一
+  映射（thought 事件不是 LLM 耗时的全部，压缩调用藏在 compression 事件之间）；
+  ②接 OTel 全家桶——单机自研框架的人设是"观测货币自己定义"（AgentEvent），
+  加 SDK 是增重不是增明；③只做 totals 不做 per-iteration——找不到"哪一步慢"，
+  归因退化成账单。
+- **后果**：8 个新测试（记录结构/outcome 全语义/归因有效性确定性证明/API 端点
+  /404 契约/持久化存活），全量 203 绿；trace 归因顺带成为 API 层 status 语义
+  修正（MINI-15）后的第二个"诚实账目"能力——耗时不撒谎，结局也不撒谎。
