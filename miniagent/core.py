@@ -126,14 +126,26 @@ class AgentConfig:
 
 
 _REACT_ACTION = re.compile(
-    r"Action:\s*(?P<name>[\w.-]+)\s*\nAction Input:\s*(?P<input>\{.*?\})", re.DOTALL
+    r"Action:\s*(?P<name>[\w.-]+)\s*\nAction Input:\s*", re.DOTALL
 )
 
 
 def _action_from_match(m: re.Match) -> ToolCallReq | None:
-    """正则匹配 → 工具请求（参数必须是合法 JSON dict，否则 None）。"""
+    """Action 头匹配 → 工具请求（参数必须是合法 JSON dict，否则 None）。
+
+    MINI-16（demo_mcp 驱动）：参数体用 raw_decode 平衡匹配取代旧的
+    `\\{.*?\\}` 非贪婪正则——嵌套对象（time: {"mode": "all"}）会被截到
+    第一个 '}'，合法 JSON 沦为解析失败 → 格式重试 → 白白多烧两轮。
+    raw_decode 从 '{' 起解析第一个完整 JSON 值，尾部多余文本（如模型自造的
+    Observation 行）天然忽略。
+    """
+    rest = m.string[m.end():]
+    stripped = rest.lstrip()
+    if not stripped.startswith("{"):
+        return None
+    start = m.end() + (len(rest) - len(stripped))
     try:
-        args = json.loads(m.group("input"))
+        args, _ = json.JSONDecoder().raw_decode(m.string[start:])
     except json.JSONDecodeError:
         return None
     if not isinstance(args, dict):

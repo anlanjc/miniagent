@@ -416,3 +416,45 @@ def test_parallel_timeout_observation_is_not_write_evidence(tmp_path):
     assert "如实说明" in (result.final or "")
     rec = recovery_events(result)
     assert len(rec) == 1 and "写后校验拦截" in rec[0].payload
+
+
+# ---------- MINI-16：react Action Input 嵌套 JSON 平衡解析（demo_mcp 驱动） ----------
+
+def test_react_nested_action_input_parses():
+    """嵌套对象参数不再被非贪婪正则截到第一个 '}'（旧形态：合法 JSON 沦为
+    解析失败 → 格式重试 → 白烧两轮）。"""
+    from miniagent import LLMResponse as R
+    from tests.conftest import react_final
+
+    @tool
+    def query(mode_cfg: dict, name: str) -> str:
+        """嵌套参数工具（demo_mcp 的 time:{mode:all} 形态）"""
+        return f"{name}:{mode_cfg['mode']}:{mode_cfg['inner']['deep']}"
+
+    llm = MockLLM([
+        LLMResponse(content=(
+            "Thought: 查询\nAction: query\n"
+            "Action Input: {\"mode_cfg\": {\"mode\": \"all\", \"inner\": {\"deep\": 3}}, "
+            "\"name\": \"订单\"}")),
+        react_final("嵌套参数执行成功"),
+    ])
+    result = Agent(llm, ToolRegistry([query])).run("嵌套参数")
+    assert result.final == "嵌套参数执行成功"
+    obs = [e.payload for e in result.events if e.type == "observation"]
+    assert any("订单:all:3" in o for o in obs)
+
+
+def test_react_action_input_trailing_text_ignored(registry):
+    """raw_decode 只取平衡 JSON——模型在参数后自造的 Observation 文本不进参数。"""
+    from tests.conftest import react_final
+
+    llm = MockLLM([
+        LLMResponse(content=(
+            "Thought: 查询\nAction: echo\nAction Input: {\"text\": \"真参数\"}\n"
+            "Observation: 我自己编的结果")),
+        react_final("干净参数"),
+    ])
+    result = run(llm, registry)
+    obs = [e.payload for e in result.events if e.type == "observation"]
+    assert any(o == "真参数" for o in obs), f"参数应为干净 JSON 解析结果: {obs}"
+    assert not any("我自己编" in o for o in obs)

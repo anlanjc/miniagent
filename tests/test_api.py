@@ -341,13 +341,22 @@ def test_running_run_survives_ttl_window():
                      record_ttl_seconds=0.05)   # TTL 远短于被门控拖住的运行时长
     c1, c2 = TestClient(app), TestClient(app)
     with c1.stream("POST", "/agent/run", json={"task": "慢运行"}) as resp:
-        run_id = _read_run_id_from_stream(resp)
-        _time.sleep(0.2)   # 运行仍被门控着，但已远超 TTL 窗口
-        mid = c2.get(f"/runs/{run_id}")
-        assert mid.status_code == 200, (
-            f"运行中记录被 TTL 判死（完成时会 404→复活翻转）: {mid.status_code}")
-        assert mid.json().get("status") == "running"
-        gate.set()
+        # 单次 iter_raw 消费整个流（二次调用会 StreamClosed）：拿到 run 帧后
+        # 原地拖过 TTL 窗口做中检，再放行门控并排空到 done——保持连接，
+        # 不给协作式取消介入的机会（MINI-15：断连的真实结局是取消非完成）
+        buf = ""
+        run_id = None
+        for chunk in resp.iter_raw():
+            buf += chunk.decode("utf-8", errors="replace")
+            if run_id is None and "event: run" in buf and "data: " in buf:
+                data_part = buf.split("event: run", 1)[1].split("data: ", 1)[1]
+                run_id = json.loads(data_part.split("\n", 1)[0])["run_id"]
+                _time.sleep(0.2)   # 运行仍被门控着，但已远超 TTL 窗口
+                mid = c2.get(f"/runs/{run_id}")
+                assert mid.status_code == 200, (
+                    f"运行中记录被 TTL 判死（完成时会 404→复活翻转）: {mid.status_code}")
+                assert mid.json().get("status") == "running"
+                gate.set()
     body = _poll_run(c2, run_id)
     assert body.get("status") == "completed"
     # 完成后重新计时：TTL 窗口过后正常过期（running 豁免不破坏正常 TTL 语义）
