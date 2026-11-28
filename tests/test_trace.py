@@ -4,7 +4,6 @@
 工具慢 / 压缩频繁，三类嫌疑各占多少毫秒，bottleneck 是谁。
 """
 import json
-import threading
 
 from fastapi.testclient import TestClient
 

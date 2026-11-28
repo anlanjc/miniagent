@@ -4,7 +4,7 @@
       "condition": "A_无预算上限",
       "success": "12/12",
       "success_rate": 1.0,
-      "total_tokens_in": 10817,
+      "total_tokens_in": 23918,
       "summary_tokens": 0,
       "compression_fired": 0
     },
@@ -12,15 +12,15 @@
       "condition": "B_滚动摘要压缩",
       "success": "12/12",
       "success_rate": 1.0,
-      "total_tokens_in": 10379,
-      "summary_tokens": 2148,
+      "total_tokens_in": 12990,
+      "summary_tokens": 4112,
       "compression_fired": 12
     },
     {
       "condition": "C_硬截断",
       "success": "10/12",
       "success_rate": 0.8333,
-      "total_tokens_in": 10010,
+      "total_tokens_in": 11578,
       "summary_tokens": 0,
       "compression_fired": 12
     }
@@ -30,14 +30,14 @@
       "condition": "A_无预算上限",
       "success": "12/12",
       "success_rate": 1.0,
-      "total_tokens_in": 10817,
+      "total_tokens_in": 23918,
       "summary_tokens": 0,
       "compression_fired": 0,
       "rows": [
         {
           "task": "t01_富士山英尺换算",
           "ok": true,
-          "tokens_in": 902,
+          "tokens_in": 1994,
           "summary_tokens": 0,
           "steps": 3,
           "compressed": false
@@ -45,7 +45,7 @@
         {
           "task": "t02_珠峰英尺换算",
           "ok": true,
-          "tokens_in": 922,
+          "tokens_in": 2020,
           "summary_tokens": 0,
           "steps": 3,
           "compressed": false
@@ -53,7 +53,7 @@
         {
           "task": "t03_太湖青海湖面积差",
           "ok": true,
-          "tokens_in": 900,
+          "tokens_in": 1989,
           "summary_tokens": 0,
           "steps": 3,
           "compressed": false
@@ -61,7 +61,7 @@
         {
           "task": "t04_长江黄河长度差",
           "ok": true,
-          "tokens_in": 891,
+          "tokens_in": 1980,
           "summary_tokens": 0,
           "steps": 3,
           "compressed": false
@@ -69,7 +69,7 @@
         {
           "task": "t05_富士山米数引用",
           "ok": true,
-          "tokens_in": 894,
+          "tokens_in": 1986,
           "summary_tokens": 0,
           "steps": 3,
           "compressed": false
@@ -77,7 +77,7 @@
         {
           "task": "t06_太湖面积引用",
           "ok": true,
-          "tokens_in": 898,
+          "tokens_in": 1987,
           "summary_tokens": 0,
           "steps": 3,
           "compressed": false
@@ -85,7 +85,7 @@
         {
           "task": "t07_珠峰米数引用",
           "ok": true,
-          "tokens_in": 916,
+          "tokens_in": 2014,
           "summary_tokens": 0,
           "steps": 3,
           "compressed": false
@@ -93,7 +93,7 @@
         {
           "task": "t08_青海湖面积引用",
           "ok": true,
-          "tokens_in": 909,
+          "tokens_in": 2001,
           "summary_tokens": 0,
           "steps": 3,
           "compressed": false
@@ -101,7 +101,7 @@
         {
           "task": "t09_长江长度引用",
           "ok": true,
-          "tokens_in": 890,
+          "tokens_in": 1979,
           "summary_tokens": 0,
           "steps": 3,
           "compressed": false
@@ -109,7 +109,7 @@
         {
           "task": "t10_黄河长度引用",
           "ok": true,
-          "tokens_in": 890,
+          "tokens_in": 1979,
           "summary_tokens": 0,
           "steps": 3,
           "compressed": false
@@ -117,7 +117,7 @@
         {
           "task": "t11_富士山再引用",
           "ok": true,
-          "tokens_in": 896,
+          "tokens_in": 1988,
           "summary_tokens": 0,
           "steps": 3,
           "compressed": false
@@ -125,7 +125,7 @@
         {
           "task": "t12_青海湖减半",
           "ok": true,
-          "tokens_in": 909,
+          "tokens_in": 2001,
           "summary_tokens": 0,
           "steps": 3,
           "compressed": false
@@ -136,103 +136,103 @@
       "condition": "B_滚动摘要压缩",
       "success": "12/12",
       "success_rate": 1.0,
-      "total_tokens_in": 10379,
-      "summary_tokens": 2148,
+      "total_tokens_in": 12990,
+      "summary_tokens": 4112,
       "compression_fired": 12,
       "rows": [
         {
           "task": "t01_富士山英尺换算",
           "ok": true,
-          "tokens_in": 863,
-          "summary_tokens": 178,
+          "tokens_in": 1072,
+          "summary_tokens": 407,
           "steps": 3,
           "compressed": true
         },
         {
           "task": "t02_珠峰英尺换算",
           "ok": true,
-          "tokens_in": 880,
-          "summary_tokens": 186,
+          "tokens_in": 1101,
+          "summary_tokens": 444,
           "steps": 3,
           "compressed": true
         },
         {
           "task": "t03_太湖青海湖面积差",
           "ok": true,
-          "tokens_in": 865,
-          "summary_tokens": 180,
+          "tokens_in": 1099,
+          "summary_tokens": 444,
           "steps": 3,
           "compressed": true
         },
         {
           "task": "t04_长江黄河长度差",
           "ok": true,
-          "tokens_in": 856,
-          "summary_tokens": 175,
+          "tokens_in": 1068,
+          "summary_tokens": 408,
           "steps": 3,
           "compressed": true
         },
         {
           "task": "t05_富士山米数引用",
           "ok": true,
-          "tokens_in": 858,
-          "summary_tokens": 175,
+          "tokens_in": 1071,
+          "summary_tokens": 245,
           "steps": 3,
           "compressed": true
         },
         {
           "task": "t06_太湖面积引用",
           "ok": true,
-          "tokens_in": 864,
-          "summary_tokens": 179,
+          "tokens_in": 1099,
+          "summary_tokens": 280,
           "steps": 3,
           "compressed": true
         },
         {
           "task": "t07_珠峰米数引用",
           "ok": true,
-          "tokens_in": 876,
-          "summary_tokens": 183,
+          "tokens_in": 1073,
+          "summary_tokens": 253,
           "steps": 3,
           "compressed": true
         },
         {
           "task": "t08_青海湖面积引用",
           "ok": true,
-          "tokens_in": 873,
-          "summary_tokens": 183,
+          "tokens_in": 1100,
+          "summary_tokens": 448,
           "steps": 3,
           "compressed": true
         },
         {
           "task": "t09_长江长度引用",
           "ok": true,
-          "tokens_in": 856,
-          "summary_tokens": 175,
+          "tokens_in": 1068,
+          "summary_tokens": 247,
           "steps": 3,
           "compressed": true
         },
         {
           "task": "t10_黄河长度引用",
           "ok": true,
-          "tokens_in": 856,
-          "summary_tokens": 175,
+          "tokens_in": 1068,
+          "summary_tokens": 408,
           "steps": 3,
           "compressed": true
         },
         {
           "task": "t11_富士山再引用",
           "ok": true,
-          "tokens_in": 859,
-          "summary_tokens": 176,
+          "tokens_in": 1071,
+          "summary_tokens": 245,
           "steps": 3,
           "compressed": true
         },
         {
           "task": "t12_青海湖减半",
           "ok": true,
-          "tokens_in": 873,
-          "summary_tokens": 183,
+          "tokens_in": 1100,
+          "summary_tokens": 283,
           "steps": 3,
           "compressed": true
         }
@@ -242,14 +242,14 @@
       "condition": "C_硬截断",
       "success": "10/12",
       "success_rate": 0.8333,
-      "total_tokens_in": 10010,
+      "total_tokens_in": 11578,
       "summary_tokens": 0,
       "compression_fired": 12,
       "rows": [
         {
           "task": "t01_富士山英尺换算",
           "ok": true,
-          "tokens_in": 834,
+          "tokens_in": 962,
           "summary_tokens": 0,
           "steps": 3,
           "compressed": true
@@ -257,7 +257,7 @@
         {
           "task": "t02_珠峰英尺换算",
           "ok": true,
-          "tokens_in": 849,
+          "tokens_in": 965,
           "summary_tokens": 0,
           "steps": 3,
           "compressed": true
@@ -265,7 +265,7 @@
         {
           "task": "t03_太湖青海湖面积差",
           "ok": true,
-          "tokens_in": 833,
+          "tokens_in": 962,
           "summary_tokens": 0,
           "steps": 3,
           "compressed": true
@@ -273,7 +273,7 @@
         {
           "task": "t04_长江黄河长度差",
           "ok": true,
-          "tokens_in": 826,
+          "tokens_in": 960,
           "summary_tokens": 0,
           "steps": 3,
           "compressed": true
@@ -281,7 +281,7 @@
         {
           "task": "t05_富士山米数引用",
           "ok": false,
-          "tokens_in": 829,
+          "tokens_in": 969,
           "summary_tokens": 0,
           "steps": 3,
           "compressed": true
@@ -289,7 +289,7 @@
         {
           "task": "t06_太湖面积引用",
           "ok": true,
-          "tokens_in": 832,
+          "tokens_in": 961,
           "summary_tokens": 0,
           "steps": 3,
           "compressed": true
@@ -297,7 +297,7 @@
         {
           "task": "t07_珠峰米数引用",
           "ok": false,
-          "tokens_in": 845,
+          "tokens_in": 963,
           "summary_tokens": 0,
           "steps": 3,
           "compressed": true
@@ -305,7 +305,7 @@
         {
           "task": "t08_青海湖面积引用",
           "ok": true,
-          "tokens_in": 840,
+          "tokens_in": 963,
           "summary_tokens": 0,
           "steps": 3,
           "compressed": true
@@ -313,7 +313,7 @@
         {
           "task": "t09_长江长度引用",
           "ok": true,
-          "tokens_in": 826,
+          "tokens_in": 970,
           "summary_tokens": 0,
           "steps": 3,
           "compressed": true
@@ -321,7 +321,7 @@
         {
           "task": "t10_黄河长度引用",
           "ok": true,
-          "tokens_in": 826,
+          "tokens_in": 970,
           "summary_tokens": 0,
           "steps": 3,
           "compressed": true
@@ -329,7 +329,7 @@
         {
           "task": "t11_富士山再引用",
           "ok": true,
-          "tokens_in": 830,
+          "tokens_in": 970,
           "summary_tokens": 0,
           "steps": 3,
           "compressed": true
@@ -337,7 +337,7 @@
         {
           "task": "t12_青海湖减半",
           "ok": true,
-          "tokens_in": 840,
+          "tokens_in": 963,
           "summary_tokens": 0,
           "steps": 3,
           "compressed": true

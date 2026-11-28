@@ -7,14 +7,22 @@
 """
 import json
 
-from miniagent import Agent, AgentConfig, LLMResponse, MockLLM, ToolCallReq, ToolRegistry, tool
+from miniagent import (
+    Agent,
+    AgentConfig,
+    LLMResponse,
+    MockLLM,
+    ToolCallReq,
+    ToolRegistry,
+    tool,
+)
 from miniagent.core import (
     CLAIM_VERIFY_HINT,
     FC_RECOVERY_NOTE,
     HALLUC_OBS_NOTE,
+    AgentEvent,
     _extract_fc_json_calls,
     _unbacked_write_claims,
-    AgentEvent,
 )
 from miniagent.tools import resolve_under
 from tests.conftest import assert_fc_pairs_valid, react_final, react_step
@@ -423,7 +431,6 @@ def test_parallel_timeout_observation_is_not_write_evidence(tmp_path):
 def test_react_nested_action_input_parses():
     """嵌套对象参数不再被非贪婪正则截到第一个 '}'（旧形态：合法 JSON 沦为
     解析失败 → 格式重试 → 白烧两轮）。"""
-    from miniagent import LLMResponse as R
     from tests.conftest import react_final
 
     @tool

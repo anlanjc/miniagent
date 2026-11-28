@@ -21,12 +21,11 @@ from __future__ import annotations
 import json
 import queue
 import subprocess
-import sys
 import threading
 import time
 from collections import deque
-from pathlib import Path
-from typing import Callable, Protocol
+from collections.abc import Callable
+from typing import Protocol, Self
 
 from .tools import Tool, ToolError, ToolRegistry
 
@@ -74,7 +73,7 @@ class StdioMcpTransport:
             env=env,
         )
         self._send_lock = threading.Lock()
-        self._queue: "queue.Queue[tuple[str, object]]" = queue.Queue()
+        self._queue: queue.Queue[tuple[str, object]] = queue.Queue()
         self._stderr_tail: deque[str] = deque(maxlen=20)
         self._reader = threading.Thread(target=self._pump_stdout, daemon=True,
                                         name="mcp-stdout")
@@ -141,7 +140,7 @@ class StdioMcpTransport:
         self._reader.join(timeout=2)
         self._drainer.join(timeout=2)
 
-    def __enter__(self) -> "StdioMcpTransport":
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *exc) -> None:
@@ -250,7 +249,7 @@ class McpClient:
     def close(self) -> None:
         self.transport.close()
 
-    def __enter__(self) -> "McpClient":
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *exc) -> None:

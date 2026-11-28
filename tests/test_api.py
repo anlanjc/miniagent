@@ -3,8 +3,8 @@ import json
 
 from fastapi.testclient import TestClient
 
-from miniagent.api import create_app
 from miniagent import AgentConfig, LLMResponse, MockLLM, ToolRegistry, tool
+from miniagent.api import create_app
 from tests.conftest import react_final, react_step
 
 
@@ -303,11 +303,22 @@ def test_run_record_placeholder_running():
     c1, c2 = TestClient(app), TestClient(app)
 
     with c1.stream("POST", "/agent/run", json={"task": "占位"}) as resp:
-        run_id = _read_run_id_from_stream(resp)
-        detail = c2.get(f"/runs/{run_id}").json()
-        assert detail.get("status") == "running", f"运行中应占位 running: {detail}"
-        assert detail["events"] == []
-        gate.set()
+        # MINI-15：单循环内取 run 帧 → 中检 → 连接内放行并排空到 done。
+        # 不能在 gate 放行后立刻断连——断连触发协作式取消，运行真实结局是
+        # error（取消），旧断言 completed 是被 MINI-15 修掉的谎报（此前靠
+        # "worker 比断连快"的调度运气碰过）
+        buf = ""
+        run_id = None
+        for chunk in resp.iter_raw():
+            buf += chunk.decode("utf-8", errors="replace")
+            if run_id is None and "event: run" in buf and "data: " in buf:
+                data_part = buf.split("event: run", 1)[1].split("data: ", 1)[1]
+                run_id = json.loads(data_part.split("\n", 1)[0])["run_id"]
+                detail = c2.get(f"/runs/{run_id}").json()
+                assert detail.get("status") == "running", (
+                    f"运行中应占位 running: {detail}")
+                assert detail["events"] == []
+                gate.set()
     body = _poll_run(c2, run_id)
     assert body.get("status") == "completed"
 
@@ -502,8 +513,8 @@ def test_run_request_mode_wired_to_agent():
     修复前：RunRequest.mode 声明后整个 api.py 从不读取——客户端传 mode 静默被
     忽略，仍按服务端配置跑。
     """
-    from miniagent.core import FC_SYSTEM
     from miniagent import ToolCallReq
+    from miniagent.core import FC_SYSTEM
 
     llm = RecordingMockLLM([
         LLMResponse(tool_calls=[ToolCallReq(name="add", arguments={"a": 1, "b": 1})]),

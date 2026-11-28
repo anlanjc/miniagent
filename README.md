@@ -2,9 +2,9 @@
 
 > 零 Agent 框架依赖（不用 LangChain/LangGraph），纯 Python 实现 Agent 循环、工具注册、
 > 上下文工程、checkpoint 恢复、死循环护栏与子 Agent 委派。
-> **171 项 pytest 全绿（全 mock 无网络，2026-11-18 实跑口径）｜12 任务 × 3 条件对照评测数字见下文。**
+> **203 项 pytest 全绿（全 mock 无网络，2026-11-28 实跑口径）｜12 任务 × 3 条件对照评测数字见下文。**
 >
-> [![CI](https://github.com/anlanjc/miniagent/actions/workflows/ci.yml/badge.svg)](https://github.com/anlanjc/miniagent/actions/workflows/ci.yml) [![tests](https://img.shields.io/badge/pytest-171%20passed-brightgreen)]() [![deps](https://img.shields.io/badge/依赖-零框架·纯实现-blue)]() [![评测](https://img.shields.io/badge/对照评测-12任务×3条件-blue)]()
+> [![CI](https://github.com/anlanjc/miniagent/actions/workflows/ci.yml/badge.svg)](https://github.com/anlanjc/miniagent/actions/workflows/ci.yml) [![tests](https://img.shields.io/badge/pytest-203%20passed-brightgreen)]() [![deps](https://img.shields.io/badge/依赖-零框架·纯实现-blue)]() [![评测](https://img.shields.io/badge/对照评测-12任务×3条件-blue)]() [![MCP](https://img.shields.io/badge/MCP-零依赖Host·同链路受控-blue)]()
 
 ## 架构总览
 
@@ -14,8 +14,11 @@ flowchart LR
     LOOP --> TOOLS[工具注册表<br/>三级权限·危险确认]
     LOOP --> CTX[上下文工程<br/>压缩/checkpoint/死循环护栏]
     LOOP --> SUB[子 Agent 委派<br/>Supervisor 拓扑·聚合预算]
-    LOOP --> REC{{协议恢复<br/>真实文本镜像·串扰=0}}
+    LOOP --> MCP[MCP Host<br/>零依赖客户端·远端工具同链路]
+    LOOP --> REC{{协议恢复<br/>严格 fc 回填·串扰=0}}
+    LOOP --> TR{{trace 归因<br/>LLM/工具/压缩三段实测}}
     SUB --> LOOP
+    MCP --> LOOP
 ```
 
 > 简历定位：回答 2026-09/10 面试真题的作品化证据——"Harness 概念？""Agent Loop 怎么实现？"
@@ -42,7 +45,8 @@ flowchart TB
     W[子Agent委派 swarm.py<br/>独立上下文+继承token预算] -.-> Agent循环
     SV[supervisor.py<br/>能力路由+聚合预算<br/>rule/llm 双档] -.-> W
     MEM[memory_tool.py<br/>remember/recall<br/>接入 memomind 长期记忆] -.-> Agent循环
-    E[结构化事件流 AgentEvent] -.-> API[FastAPI SSE 真流式 + 控制台]
+    MC[mcp_client.py<br/>零依赖 MCP Host<br/>远端工具同链路受控] -.-> Agent循环
+    E[结构化事件流 AgentEvent<br/>+ 步级耗时归因 timings] -.-> API[FastAPI SSE 真流式<br/>runs SQLite 持久化<br/>/runs/{id}/trace]
 ```
 
 ## 快速开始
@@ -50,10 +54,11 @@ flowchart TB
 ```bash
 python -m venv .venv
 .venv/Scripts/python -m pip install -i https://pypi.org/simple/ -r requirements.txt
-.venv/Scripts/python -m pytest -q                      # 171 passed（总数以实跑为准，分项见 EVIDENCE）
+.venv/Scripts/python -m pytest -q                      # 203 passed（总数以实跑为准，分项见 EVIDENCE）
 .venv/Scripts/python examples/demo_tools.py            # 多工具任务
 .venv/Scripts/python examples/demo_context.py          # 触发上下文压缩
 .venv/Scripts/python examples/demo_swarm.py            # 子 Agent 委派
+.venv/Scripts/python examples/demo_mcp.py              # 跨仓闭环：接 askbi 的真实 MCP server
 .venv/Scripts/python evals/run_eval.py                 # 三条件对照评测
 ```
 
@@ -85,11 +90,12 @@ set MINIAGENT_LLM_MODEL=deepseek-v4-flash-0731
 
 明细：`evals/eval_results.json`。
 
-> 口径注（评审2.0 MA-7 修复后，2026-11-09 复跑）：压缩修复（收敛保证+摘要 memo+开销入账）
-> 改变了 B/C 条件的 token 账目——B 主循环 11,629 / 摘要开销 3,871（重复摘要被 memo 消灭，
-> 修复前同条件摘要开销 8,718）、C 11,274（硬截断分支同样收敛）。**结论不变：压缩 12/12 vs
-> 硬截断 10/12**。上表数字为 2026-10-28 首跑存档（A 条件 23,150 系 ADR-9 消息镜像改造后的
-> 存档口径），复跑命令 `python evals/run_eval.py`。
+> 口径注（2026-11-28 复跑，当前存档口径）：**A 12/12（23,918）/ B 12/12（主循环
+> 12,990 / 摘要 4,112）/ C 10/12（11,578）**——结论不变：压缩 12/12 vs 硬截断
+> 10/12。账目较 11-09 存档（B 11,629/3,871、C 11,274）的漂移已实证归因：本批
+> （MINI-14~18）worktree 对照逐位一致、零漂移，差值源自 MINI-12（11-18 transcript
+> 头尾开窗改摘要输入）后 run_eval 首次复跑（EVIDENCE §10）。复跑命令
+> `python evals/run_eval.py`。
 
 ## 与 LangChain/LangGraph 的取舍（什么时候自研）
 
@@ -120,9 +126,10 @@ set MINIAGENT_LLM_MODEL=deepseek-v4-flash-0731
 5. **"ReAct 循环怎么实现？"** —— 见 core.py：Thought/Action/Action Input 文本协议解析
    （_parse_react）与原生 function calling 双模式走同一条主循环；格式不合法回灌纠错
    提示最多 2 次。
-6. **"长程任务变慢怎么归因？"** —— 每步事件带 ts 与 token 账目（AgentEvent/AgentResult），
-   API 暴露 /runs/{id}；先看事件时间线分清是工具慢还是 LLM 慢，再看压缩频率是否
-   异常（压缩本身有成本）。
+6. **"长程任务变慢怎么归因？"** —— 已真实现：每步迭代一张 timings 记录
+   （压缩/LLM/工具三段 perf_counter 实测 + 迭代结局），`GET /runs/{id}/trace`
+   直接输出归因三段、占比与 bottleneck 结论。为什么不用事件时间戳差分？
+   Windows 上 time.time() 粒度 ~15ms，量不了单次调用（ADR-11）。
 
 ## 构建中真实踩的两个坑（STAR 素材）
 
@@ -140,10 +147,11 @@ set MINIAGENT_LLM_MODEL=deepseek-v4-flash-0731
 
 ```
 miniagent/
-├── miniagent/          # 包：llm/tools/core/context/guard/memory/swarm/api
-├── tests/              # 171 项测试（全 mock，无网络）
-├── examples/           # 5 个确定性 demo + real_smoke.py（配 key 跑真模型）
-├── evals/              # 12 任务 × 3 条件对照评测 + eval_results.json
+├── miniagent/          # 包：core/llm/tools/context/guard/memory/swarm/supervisor/
+│                       #      permissions/parallel/api/memory_tool/mcp_client
+├── tests/              # 203 项测试（全 mock，无网络；MCP 含真子进程 stdio 往返）
+├── examples/           # 6 个确定性 demo + real_smoke.py（配 key 跑真模型）
+├── evals/              # 12 任务 × 3 条件对照评测 + 压缩保真度评测 + eval_results.json
 ├── static/             # 单文件控制台页（SSE 流式渲染）
 └── docs/TAKEOVER.md    # 接手指南：白板重写清单/必做实验/原创扩展
 ```
@@ -160,8 +168,9 @@ miniagent/
   取消钩子，会自然跑完、结果被丢弃、token 继续消耗——烧钱幅度由子 Agent
   `budget_tokens` 熔断兜底（子预算上限 1500），协作式取消列为 TAKEOVER 扩展项。
 - checkpoint 恢复按"快照重放上下文"实现，不承诺跨版本 schema 兼容。
-- fc 模式的消息回填用简化的 Observation 文本约定（对 OpenAI 兼容端点有效），
-  严格的 role:"tool" 协议列为 TAKEOVER 扩展项。
+- fc 模式的消息回填已升级为**严格 role:"tool" 协议**（2026-11-28，TAKEOVER N1
+  交付）：assistant 侧结构化 tool_calls + tool_call_id 配对回传，react 文本镜像
+  不动；与上下文压缩的正交性（配对原子性）见 docs/fc_protocol_adr.md。
 
 ## 长期记忆集成（miniagent × memomind，原创）
 
@@ -181,3 +190,31 @@ Agent 通过 `remember` / `recall` 两个工具获得跨会话记忆（接入同
 ## Supervisor 多 Agent 拓扑（原创）
 
 中心路由 + 能力化 worker：rule 路由（关键词，确定性）/ llm 路由（路由模型选人，非法名抛 RoutingError）双档；**聚合预算**跨 worker 控成本（超限产出部分结果+over_budget 标记）；worker 失败透传 stopped_reason 归因；**run_many 并发派发**（线程池+聚合预算+按序返回；锁只护聚合账目，执行真并发——评审2.0 MA-2 修复）。14 项测试（全量 171 绿）；与 swarm（手动委派）的分工论证见 `docs/supervisor_adr.md`。零网络演示：`.venv/Scripts/python examples/demo_supervisor.py`——MockLLM + 两个关键词 worker 走三场景（路由命中含 RoutingError 可见 / 聚合预算超限=部分结果 / worker 失败归因），每单打印逐事件与跨 worker 聚合账目。
+
+## MCP Host：零依赖客户端 + 同链路受控（原创，2026-11-28）
+
+MCP stdio 传输本质是 newline-delimited JSON-RPC 2.0，协议面只有 4 个方法——
+`mcp_client.py`（~330 行）手写实现，不拉 SDK（与 llm.py httpx 直连同一论证：
+拉 SDK 学不到协议）。`register_mcp_tools` 把远端工具桥进**同一个** ToolRegistry：
+权限闸判级（默认只读级，危险操作交 DynamicRule 按参数升级）、双层超时（客户端
+recv 超时 + 线程池超时）、cap 限长、事件流、死循环护栏**一个不少**——"接了 MCP"
+不是新增旁路，而是接入宿主已有的安全面。
+
+**跨仓生态闭环**（`examples/demo_mcp.py`）：自研 Harness（零新增依赖）↔ askbi 的
+FastMCP 数据服务真实往返——initialize 握手 → list_metrics（指标字典）→
+query_metric（DSL→SQL→DuckDB 沙箱）→ react 循环完整跑通，权限审计同链路留痕。
+服务端反向请求按 JSON-RPC 规范回 -32601（诚实边界：不假装实现 sampling 等能力）。
+设计论证见 `docs/mcp_host_adr.md`。
+
+## 步级耗时归因 + runs 持久化（原创，2026-11-28）
+
+- **归因**：每次 LLM 迭代一张 timings 记录（压缩/LLM/工具三段 perf_counter 实测
+  + 迭代结局），`GET /runs/{id}/trace` 输出归因三段、占比与 bottleneck 结论。
+  为什么不用事件时间戳差分？Windows 上 time.time() 粒度 ~15ms，量不了单次调用
+  （ADR-11）。
+- **持久化**：运行记录 SQLite 写穿透（`create_app(record_db_path=...)`）——重启
+  进程后 `GET /runs/{id}` 仍可读；重启时在跑记录如实改判 error（谎报 running 比
+  404 更糟）。checkpoint 管"单个任务从哪一步继续"，这里管"历史运行查得到"。
+- **顺带修掉的语义谎报**（测试驱动发现）：worker 此前把 `agent.run()` 正常返回
+  一律记 completed——协作式取消/死循环/步数/预算熔断全被谎报 completed；现按
+  stopped_reason 落册，断连取消端到端测试钉住"LLM 实际只调 2 次"的止损数字。

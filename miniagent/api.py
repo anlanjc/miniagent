@@ -26,10 +26,10 @@ import queue  # noqa: F401  （保留 import 兼容外部引用；流式已改 a
 import sqlite3
 import threading
 import time
-from dataclasses import replace
-from typing import Any, Literal
 import uuid
+from dataclasses import replace
 from pathlib import Path
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
@@ -61,7 +61,7 @@ class RunRecordStore:
         self._max = max(1, max_entries)
         self._ttl = max(ttl_seconds, 0.001)
         self._lock = threading.Lock()
-        self._data: "collections.OrderedDict[str, dict]" = collections.OrderedDict()
+        self._data: collections.OrderedDict[str, dict] = collections.OrderedDict()
 
     def put(self, run_id: str, status: str, events: list, tokens: dict | None) -> None:
         now = time.monotonic()

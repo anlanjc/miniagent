@@ -8,8 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from miniagent import AgentConfig, LLMResponse, MockLLM, ToolCallReq, ToolRegistry, tool  # noqa: E402
-from miniagent.llm import estimate_tokens  # noqa: E402
+from miniagent import AgentConfig, LLMResponse, ToolRegistry, tool
 
 
 def react_step(thought: str, action: str, action_input: dict) -> LLMResponse:

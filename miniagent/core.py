@@ -13,13 +13,14 @@ import json
 import re
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import partial
 from itertools import islice
-from typing import Callable, Literal
+from typing import Literal
 
 from .context import ContextConfig, compress_messages
-from .guard import GuardConfig, LoopGuard, MaxStepsExceeded, cap_tool_result
+from .guard import GuardConfig, LoopGuard, cap_tool_result
 from .llm import LLMError, LLMProvider, ToolCallReq
 from .parallel import ParallelToolConfig, ToolOutcome, execute_tools_async
 from .tools import ToolError, ToolRegistry

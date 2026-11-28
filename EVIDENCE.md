@@ -127,3 +127,47 @@ cd miniagent
   中→优；③预算压力归因为潜伏项（本配置未兑现，报告§五诚实注记）。
 - **终态**：全量 **171 passed**（167 基线零破坏）；README/PROJECT_BOOK 测试数口径
   167→171 同步（实跑为准，续 MINI-4/MINI-10 先例）。
+
+## 10. 丰富度提升批（升第二主力整备，2026-11-28）
+
+> 背景：74 条 JD 实测（askbi/Agent开发岗位情报与主力项目决策_2026-11.md）定 miniagent
+> 为面试第二主力；本批补 Harness 纵深与 JD 高频词缺口（MCP 30%/状态持久化/可观测归因），
+> 不抄 AskBI 广度。四个提交：ff6b2a5 / 982ab2f / 77d03ce / 58509b7。
+
+- **MINI-14 fc 严格 role:"tool" 协议**（TAKEOVER N1，PROJECT_BOOK §6 最后一项遗留）：
+  assistant 侧单条结构化 tool_calls（id/type/function）+ 工具结果 role:"tool"+
+  tool_call_id 配对回传，串行/并行/死循环提醒三路径统一；react 文本镜像不动（ADR-9）。
+  **压缩正交性**：_group_spans 把 tool_calls↔tool 组变成压缩原子单位（近窗切分与
+  兜底丢弃整组处理），estimate_message_tokens 把结构化动作计入预算账目。ADR:
+  docs/fc_protocol_adr.md。
+- **MINI-15 runs 持久化**（TAKEOVER N2）：RunArchive SQLite 写穿透（FIFO 行数上限），
+  GET /runs 内存优先回库回填；重启清扫 running→error（谎报 running 比 404 更糟）。
+  **顺带修掉语义谎报**：worker 把 run() 正常返回一律记 completed——协作式取消/死循环/
+  步数/预算熔断全被谎报 completed；改按 stopped_reason 落册，断连取消端到端测试钉住
+  status=error + 无 final + LLM 实际只调 2 次。ADR: docs/runs_persistence_adr.md。
+- **MINI-17 MCP Host**（JD 30% 缺口，本批最大增量）：mcp_client.py 手写 newline-
+  delimited JSON-RPC（零依赖，stdio 读线程+队列+stderr 排空防线）；register_mcp_tools
+  桥进同一 ToolRegistry——**远端工具走与本地工具完全相同的受控链路**（权限闸判级/双层
+  超时/cap 限长/事件流/死循环护栏），schema 权威倒转（远端 inputSchema 为准）。跨仓闭环：
+  examples/demo_mcp.py ↔ askbi FastMCP server 真实往返（list_metrics→query_metric
+  DSL→SQL→DuckDB 沙箱），自研 Harness 零新增依赖接入真实 MCP 数据服务。
+  ADR: docs/mcp_host_adr.md。
+- **MINI-16 解析器真缺陷**（demo_mcp 驱动）：react Action Input 非贪婪正则截断嵌套
+  JSON（time:{mode:all} 截到第一个 }）→ 合法输入沦为解析失败白烧 2 轮重试；
+  改 json.JSONDecoder().raw_decode 平衡匹配（尾部自造文本天然忽略）。ADR-10。
+- **MINI-18 步级耗时归因**：core.run 每迭代一张 timings（compress/llm/tools 三段
+  perf_counter 实测——事件 ts 在 Windows 粒度 ~15ms 量不了单次调用）+ outcome 十种
+  迭代结局；/runs/{id}/trace 端点输出归因三段+占比+bottleneck+截断 timeline，timings
+  进持久化重启可查。面试六连答 #6 从叙事变真实现。ADR-11。
+- **终态**：全量 **203 passed**（171 基线零破坏，实跑 2026-11-28）；ruff 持平；
+  evals/run_eval.py 复跑 **A 12/12（23,918）/ B 12/12（12,990+摘要 4,112）/
+  C 10/12（11,578）——结论不变：压缩 12/12 vs 硬截断 10/12**。
+  **账目漂移归因（实证）**：本批前 commit c9b6658 的 worktree 复跑与本批数字
+  **逐位一致**（A 23,918 / B 12,990+4,112 / C 11,578）→ 本批（MINI-14~18）
+  对 eval **零漂移**（react 历史无 tool_calls 结构消息，estimate_message_tokens
+  对纯文本消息与旧估算等价）；README 引用的 11-09 账目（B 11,629/3,871、
+  C 11,274）与本批无关——漂移源自 MINI-12（11-18 transcript 头尾开窗改摘要
+  输入）之后 run_eval 一直未被复跑，本次为 MINI-12 后首跑，以上数字即新存档
+  口径（README 口径注同步）。
+- **真模型复测窗口**：N1 fc 严格协议真模型冒烟 + 30 任务 real batch 复跑 = **待批
+  现金项**（历史口径 74k in/35k out ≈¥0.72），完成后本节回填新冻结口径。

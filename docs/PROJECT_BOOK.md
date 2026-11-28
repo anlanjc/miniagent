@@ -2,19 +2,19 @@
 
 > 配套：[README](../README.md)（架构图+评测数字）｜[TAKEOVER](TAKEOVER.md)（重写清单与实验）｜[evals/run_eval.py](../evals/run_eval.py)（三条件对照评测）
 > 本书的代码引用一律用「模块 + 函数/类名」锚点（如 `Agent.run()`、`compress_messages`），**不写行号**——行号会随演进漂移（评审 4.0 MINI-5：旧版行号锚点曾系统性漂移 5~160 行，"逐一核对"承诺不成立，故从根上废除行号引用）；按符号用编辑器检索即可直达。
-> **快照日期：2026-11-09**（评审 2.0 MA-1~MA-10 修复批后同步：真流式/并行执行/supervisor/记忆/权限均已交付；测试总数 171 以实跑为准，分项见 [EVIDENCE.md](../EVIDENCE.md)）。
+> **快照日期：2026-11-28**（丰富度提升批 MINI-14~18 后同步：fc 严格协议/runs 持久化/MCP Host/步级耗时归因交付；测试总数 203 以实跑为准，分项见 [EVIDENCE.md](../EVIDENCE.md)）。
 
 ---
 
 ## 0. 一页定位
 
-**是什么**：一个 ~1300 行的 Agent 运行时（Harness）：ReAct/Function Calling 双模式循环、类型注解自动生成工具 schema、预算制上下文压缩、checkpoint 断点续跑、死循环护栏、子 Agent 委派——**零 Agent 框架依赖**（仅 httpx/pydantic/fastapi/uvicorn）。
+**是什么**：一个 ~2900 行的 Agent 运行时（Harness，14 个模块）：ReAct/Function Calling 双模式循环（严格 role:"tool" 回填）、类型注解自动生成工具 schema、预算制上下文压缩（压缩与 fc 配对原子性正交）、checkpoint 断点续跑、死循环护栏、子 Agent 委派、**零依赖 MCP Host**（远端工具同链路受控）、步级耗时归因、运行记录持久化——**零 Agent 框架依赖**（仅 httpx/pydantic/fastapi/uvicorn）。
 
 **回答哪道面试必答题**：Kimi Code JD（2026-08-05）原文要求 "Agent Loop、Tool Use、Context Engineering"；字节 2026-09 真题 "Harness 概念？上下文压缩丢信息怎么最小化？子 Agent 递归怎么不挤爆 token？工具调用死循环怎么办？"——这个仓库是这四道题的**可运行答案**，每道题都能指到具体函数。
 
 **组合叙事**：检索增强（policy-compass）→ 工具编排（askbi）→ **底层引擎（本仓库）** → 评测量化（agenteval）→ 认知记忆（memomind）。miniagent 让你从"框架使用者"升级为"知道框架底下是什么的人"。
 
-**简历一句话版**：不依赖任何 Agent 框架自研 Agent Runtime（171 项测试，实跑口径）：双模式循环、@tool 自动 schema、滚动摘要压缩+信息保留检查（对照实验压缩 12/12 vs 硬截断 10/12）、checkpoint 恢复、死循环三道闸、子 Agent 独立预算硬熔断委派；另有三个原创扩展（长期记忆集成/权限分级+动态判级/supervisor 拓扑，见 docs/ 各 ADR）。
+**简历一句话版**：不依赖任何 Agent 框架自研 Agent Runtime（203 项测试，实跑口径）：双模式循环（fc 严格 role:"tool" 协议）、@tool 自动 schema、滚动摘要压缩+信息保留检查（对照实验压缩 12/12 vs 硬截断 10/12）、checkpoint 恢复、死循环三道闸、子 Agent 独立预算硬熔断委派、零依赖 MCP Host（远端工具同权限闸/超时/护栏链路，跨仓接入真实 MCP server）、步级耗时归因（/runs/{id}/trace）、运行记录 SQLite 持久化；另有长期记忆集成/权限分级+动态判级/supervisor 拓扑三个扩展（见 docs/ 各 ADR）。
 
 ---
 
@@ -31,6 +31,8 @@
 | checkpoint | SQLite 单表 (run_id, step)→state JSON（memory.py 的 `CheckpointStore`） | 每步快照、按 step 取最新即恢复点；语义透明 | LangGraph checkpointer（serde 生态强但黑盒）、纯 JSON 文件（无 run 索引） |
 | 工具执行隔离 | 线程池 + `future.result(timeout)` + `shutdown(wait=False, cancel_futures=True)`（tools.py 的 `Tool.invoke`） | 简单可靠；**诚实边界：线程无法强杀，只能放弃等待** | asyncio（工具都是同步函数，收益为零）、子进程沙箱（重，列为扩展） |
 | 服务层 | FastAPI SSE 真流式（api.py，ADR-5 队列驱动；评审 2.0 MA-4 升级 async 生成器 + 并发信号量 429 背压 + 记录 LRU/TTL） | tracer 发生即推，首事件先于 Agent 结束到达；慢流不占线程池 token | WebSocket（单向流式用不上） |
+| MCP 接入 | 手写 newline-delimited JSON-RPC 客户端（mcp_client.py，MINI-17） | stdio 传输协议面只有 4 个方法，30 行手写才看得到"按 id 配对/通知无 id/反向请求要应答"；远端工具桥进同一 ToolRegistry 走同一权限闸/超时/护栏——不是旁路而是接入宿主安全面 | mcp 官方 SDK（屏蔽协议细节，20 倍体积换三方法，学习目标下是负资产——同 llm.py 论证） |
+| 运行观测 | 步级耗时三段实测（MINI-18，perf_counter）+ /runs/{id}/trace 归因端点；运行记录 SQLite 写穿透（MINI-15） | Windows time.time() 粒度 ~15ms 量不了单次调用，必须 perf_counter；重启可查是 Harness 份内事（腾讯 Agent Harness JD 原文"状态持久化"） | 事件 ts 差分（粒度不够）、OTel SDK（单机框架"观测货币自定义"的人设，加 SDK 是增重不是增明） |
 
 **额度限制下的显式取舍声明**：无 embedding 配额 → 记忆/检索类实验全部用词面/图方法（在 memomind 详述）；本项目 token 估算不用真 tokenizer → 压缩阈值是"量级正确"而非"精确计费"。
 
@@ -50,6 +52,9 @@
 | 字节 09-19 真题："工具调用死循环怎么处理" | guard.py 的 `LoopGuard.record` 滑动窗口 + core.py 主循环熔断 + `Tool.invoke` 结果截断 | "三道闸：重复检测/步数熔断/单结果上限；终止带 stopped_reason 归因" |
 | 凡尔康 JD："上下文工程、记忆管理" | context.py + memory.py 的 `CheckpointStore` | "窗口/摘要/checkpoint 三层管理" |
 | （评测）"优化多少怎么测" | evals/run_eval.py：12 任务 × A/B/C 三条件 | "同预算压缩 12/12 vs 截断 10/12，摘要开销 2148 token 真实入账" |
+| （JD 词频实测 74 条）"MCP" 占 30% | mcp_client.py 零依赖 Host + register_mcp_tools 同链路桥接 | "stdio 就是逐行 JSON-RPC：握手三件套/按 id 配对/通知无 id；远端工具过同一权限闸" |
+| 腾讯 Agent Harness JD 原文"状态持久化" | api.py RunArchive SQLite 写穿透 + 重启清扫 running→error | "checkpoint 管单任务续跑，run 册子管历史可查；重启即在跑改判 error，不谎报" |
+| 字节真题"长程任务变慢怎么归因" | /runs/{id}/trace：压缩/LLM/工具三段实测 + bottleneck | "LLM 慢还是工具慢看占比；为什么不用事件 ts 差分——Windows 粒度 15ms" |
 
 ---
 
@@ -156,7 +161,7 @@ swarm.py 回答了"递归不挤爆 token"的完整机制：独立上下文 + 硬
 
 ## 6. 边界与演进（诚实声明）
 
-- 工具超时=放弃等待非强杀（Python 线程限制）；fc 消息回填是简化 Observation 约定；token 估算为粗估；子 Agent 熔断按真实 token 账目（MA-8 已接线）。
-- **原"下一版三条"进度**：②/agent/run 改真流式 ✅（ADR-5 队列驱动，2026-10-28）；③子 Agent 预算接入完整 token 账目并硬熔断 ✅（MA-8，2026-11-09）；仅剩 ①fc 消息回填改严格 role:"tool" 协议（现约定对 OpenAI 兼容端点有效，列为兼容性增强）。
-- **原创扩展已全部交付**：多 Agent 协作拓扑（supervisor.py）✅、接入 memomind 当记忆层（memory_tool.py）✅、工具权限分级+人工确认（permissions.py）✅——接手后的新候选见 [TAKEOVER.md](TAKEOVER.md) §3。
+- 工具超时=放弃等待非强杀（Python 线程限制，协作式取消只在 LLM 调用边界生效）；token 估算为粗估；子 Agent 熔断按真实 token 账目（MA-8 已接线）。
+- **原"下一版三条"全部清账**：②/agent/run 改真流式 ✅（ADR-5，2026-10-28）；③子 Agent 预算硬熔断 ✅（MA-8，2026-11-09）；①fc 消息回填改严格 role:"tool" 协议 ✅（MINI-14，2026-11-28，docs/fc_protocol_adr.md——含与上下文压缩的配对原子性）。
+- **原创扩展已全部交付**：多 Agent 协作拓扑（supervisor.py）✅、接入 memomind 当记忆层（memory_tool.py）✅、工具权限分级+人工确认（permissions.py）✅；**丰富度批新三件**（2026-11-28）：零依赖 MCP Host（mcp_client.py，跨仓接 askbi 真实 server）✅、步级耗时归因（/runs/{id}/trace）✅、runs SQLite 持久化（重启可查）✅——TAKEOVER §3 候选 N1/N2 已清，N3（子进程沙箱强杀）如实留档为投递后项。
 - **评审 2.0 修复批（2026-11-09，MA-1~MA-10）**：并行超时墙钟（MA-1）、supervisor 真并发+账目锁（MA-2）、记忆跨实例串行化（MA-3）、SSE async 生成器+背压+记录 LRU（MA-4）、超时观察值凭证归一（MA-5）、协议解析异常收敛 LLMError（MA-6）、压缩收敛+memo+开销入账（MA-7）、子 Agent 熔断+防自委派（MA-8）、评测路径包含校验（MA-9）、运行记录不丢+404 契约（MA-10）——逐条教学讲解见 [fix_explainer_2026-11-09.md](fix_explainer_2026-11-09.md)。

@@ -6,10 +6,8 @@
 - isError / JSON-RPC error → McpError → ToolError → [工具错误] 观察值的链路
 - 通知跳过 / 迟到响应跳过 / 服务端反向请求回 -32601 后继续等目标响应
 """
-import json
 import queue
 import sys
-import threading
 from pathlib import Path
 
 import pytest
@@ -21,7 +19,6 @@ from miniagent.mcp_client import (
     StdioMcpTransport,
     register_mcp_tools,
 )
-from tests.conftest import react_final
 
 FIXTURE = str(Path(__file__).resolve().parent / "fixtures" / "echo_mcp_server.py")
 
@@ -33,7 +30,7 @@ class FakeTransport:
     def __init__(self, handler):
         self.handler = handler
         self.sent: list[dict] = []
-        self._q: "queue.Queue[dict]" = queue.Queue()
+        self._q: queue.Queue[dict] = queue.Queue()
         self.closed = False
 
     def send(self, obj: dict) -> None:
@@ -234,7 +231,12 @@ def test_mcp_tool_through_permission_gate():
     """MCP 远端工具走与本地工具同一权限闸：默认 READ 放行 + 审计留痕；
     DynamicRule 在 check() 时按参数升级——参数含危险词 → 危险级且无确认
     通道 → 拒绝（visible_tools 是静态判级，参数级升级发生在调用时）。"""
-    from miniagent.permissions import PermissionConfig, Permission, ToolGate, param_contains_rule
+    from miniagent.permissions import (
+        Permission,
+        PermissionConfig,
+        ToolGate,
+        param_contains_rule,
+    )
 
     client, _ = make_client()
     registry = ToolRegistry()
@@ -292,7 +294,6 @@ def test_stdio_tool_timeout():
 def test_stdio_deadlock_guard_stderr_drained(tmp_path):
     """stderr 大量输出不排空会把管道写满、反压卡死 server——排空线程的
     存在性验证：夹具正常收尾即通过（卡死会超时）。"""
-    import subprocess as sp
 
     noisy = tmp_path / "noisy_server.py"
     noisy.write_text(
