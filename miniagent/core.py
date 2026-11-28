@@ -83,7 +83,7 @@ FC_JSON_MAX_CALLS = 10  # 单条串扰 JSON 解析出的工具请求数上限（
 @dataclass
 class AgentEvent:
     """循环的每一步动作都变成事件：SSE 流式与 trace 的统一货币。"""
-    type: str          # thought / tool_call / observation / compression / final / error / recovery
+    type: str          # thought / tool_call / observation / permission_denied / compression / final / error / recovery
     payload: str
     step: int
     ts: float = field(default_factory=time.time)

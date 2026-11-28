@@ -5,6 +5,9 @@
    但判定的最终依据是这里的规则，模型无法用话术绕过（护栏在模型控制之外）。
 2. 写入类默认放行但记录审计事件；危险类（删除/外发/支付级）**默认拒绝**，
    除非调用方提供 confirmer 回调且回调返回 True——这就是 human-in-the-loop 的挂起点。
+   MINI-27：confirmer 出口扩为 bool | str——True 放行；False 走通用拒绝文案；
+   str 作为具体拒绝理由透传进审计与 permission_denied 事件（ApprovalHub
+   的挂起-决议-恢复即建在此缝上，见 approvals.py）。
 3. 每个判定都产生审计记录（granted/denied + 理由），可回放。
 """
 from __future__ import annotations
@@ -25,7 +28,6 @@ class Permission(enum.Enum):
 DEFAULT_CLASSIFICATION: dict[str, Permission] = {}
 
 
-@dataclass
 @dataclass
 class DynamicRule:
     """动态判级规则：按"工具+参数"升级权限级别（permissions_adr §扩展的实现）。
@@ -54,7 +56,7 @@ class ToolGate:
     def __init__(
         self,
         config: PermissionConfig | None = None,
-        confirmer: Callable[[Tool, dict[str, Any]], bool] | None = None,
+        confirmer: Callable[[Tool, dict[str, Any]], "bool | str"] | None = None,
         audit: list[dict[str, Any]] | None = None,
     ):
         self.config = config or PermissionConfig()
@@ -88,7 +90,15 @@ class ToolGate:
                 if self.confirmer is None:
                     self._audit(tool, arguments, level, False, "危险工具且无人工确认通道")
                     return False, "危险工具且未接入人工确认通道，已拒绝", level
-                if not self.confirmer(tool, arguments):
+                # MINI-27：verdict 三出口——True 放行 / str 拒绝理由透传 /
+                # False 兜底通用文案（旧语义逐字保留，存量 confirmer 零感知）
+                verdict = self.confirmer(tool, arguments)
+                if verdict is True:
+                    pass
+                elif isinstance(verdict, str) and verdict:
+                    self._audit(tool, arguments, level, False, verdict)
+                    return False, verdict, level
+                else:
                     self._audit(tool, arguments, level, False, "人工确认拒绝")
                     return False, "人工确认未通过，已拒绝", level
             self._audit(tool, arguments, level, True, "人工确认通过" if self.confirmer else "未启用确认")
