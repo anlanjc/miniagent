@@ -654,6 +654,10 @@ def test_disconnect_cancellation_stops_worker_before_next_llm_call():
     gate.set()      # worker 从门控醒来走完第二次调用，第三次调用入口被取消
     body = _poll_run(c2, run_id)
     assert body.get("status") == "error", f"断连后应协作式取消: {body}"
+    # MINI-23：取消语义上收 Agent 后细因显形——stopped_reason=cancelled
+    # （此前走 CancellableLLM 的 llm_error 路径，细因混在通用错误里）
+    assert body.get("stopped_reason") == "cancelled", (
+        f"取消应成为独立细因: {body.get('stopped_reason')}")
     assert not any(e["type"] == "final" for e in body["events"])
     assert len(llm.calls) == 2, (
         f"止损应在第 3 次 LLM 调用之前（实际 {len(llm.calls)} 次）")

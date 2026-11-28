@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import threading
 import time
 import uuid
 from collections.abc import Callable
@@ -102,7 +103,8 @@ class AgentResult:
     tokens_in: int
     tokens_out: int
     run_id: str
-    stopped_reason: str = "completed"   # completed / max_steps / loop_detected / llm_error
+    # completed / max_steps / loop_detected / llm_error / token_budget / cancelled
+    stopped_reason: str = "completed"
     # MINI-18：每次 LLM 迭代一张耗时记录（compress/llm/tools 三段毫秒数 + outcome）
     # ——长程任务变慢的归因（LLM 慢还是工具慢还是压缩频繁）从"事件时间线人肉推"
     # 变成结构化数据，api 层 /runs/{id}/trace 直接消费
@@ -290,6 +292,7 @@ class Agent:
         checkpoint=None,
         summarizer: LLMProvider | None = None,
         gate=None,
+        cancel_event: threading.Event | None = None,
     ):
         self.llm = llm
         self.registry = registry
@@ -303,6 +306,12 @@ class Agent:
         self.tracers = tracers or []
         self.checkpoint = checkpoint
         self.gate = gate
+        # MINI-23（TAKEOVER N2 续）：协作式取消上收到 Agent 本体——循环顶与
+        # 工具执行前两个检查点（此前只在 API 层用 CancellableLLM 拦 LLM 调用
+        # 入口）。语义：线程不可强杀（ADR-4），在飞的调用自然完成；取消保证
+        # 的是"不再发起新调用/不再执行新工具"，stopped_reason=cancelled，
+        # checkpoint 留现场可续跑。完整子进程强杀仍是 N3（投递后）。
+        self.cancel_event = cancel_event
         # 摘要器独立于主循环 provider：压缩调用不与主循环的消息序列竞争
         self.summarizer = summarizer or llm
 
@@ -423,6 +432,18 @@ class Agent:
             rec = None
 
         while True:
+            # MINI-23：协作式取消检查点①（循环顶，LLM 调用发起前）——
+            # 线程不可强杀（ADR-4），取消保证的是不再发起新调用
+            if self.cancel_event is not None and self.cancel_event.is_set():
+                _close_rec("cancelled")
+                self._emit(events, "error",
+                           "协作式取消：收到取消信号，不再发起新调用"
+                           "（在飞调用自然完成，现场已落 checkpoint 可续跑）",
+                           step, messages)
+                if self.checkpoint:
+                    self.checkpoint.save(run_id, step, {"messages": messages, "step": step})
+                stop_reason = "cancelled"
+                break
             # token 预算熔断：预算耗尽且尚未拿到 Final Answer 时，不再发起新的 LLM 调用
             if (cfg.guard.max_total_tokens is not None
                     and tokens_in + tokens_out >= cfg.guard.max_total_tokens):
@@ -616,6 +637,17 @@ class Agent:
                 stop_reason = "loop_detected"
                 break
 
+            # MINI-23：协作式取消检查点②（工具执行前）——LLM 已响应但工具
+            # 尚未执行：跳过整批工具（副作用不落），按取消收尾
+            if self.cancel_event is not None and self.cancel_event.is_set():
+                _close_rec("cancelled")
+                self._emit(events, "error",
+                           "协作式取消：工具执行前收到取消信号，本批调用未执行",
+                           step, messages)
+                if self.checkpoint:
+                    self.checkpoint.save(run_id, step, {"messages": messages, "step": step})
+                stop_reason = "cancelled"
+                break
             _t0 = time.perf_counter()
             if cfg.parallel_tools is not None and len(batch) > 1:
                 # 并行批（ADR-8）：tool_call 事件先成组发出，观察值按请求顺序成组回灌；

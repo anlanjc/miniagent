@@ -36,7 +36,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
 from .core import Agent, AgentConfig, AgentEvent
-from .llm import LLMError, LLMProvider
+from .llm import LLMProvider
 from .tools import ToolRegistry
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
@@ -226,21 +226,6 @@ def create_app(
         events: list[AgentEvent] = []
         cancelled = threading.Event()
 
-        class CancellableLLM:
-            """MA-4 协作式取消：客户端断连后，下一次 LLM 调用前止损。
-
-            线程不可强杀（ADR-4 语义），在飞的调用自然跑完；取消以 LLMError
-            呈现，agent 循环按既有错误路径收尾（error 事件 + stopped_reason）。
-            """
-
-            def complete(self, messages, tools=None):
-                if cancelled.is_set():
-                    raise LLMError("客户端已断开，本次运行协作式取消")
-                return llm.complete(messages, tools)
-
-            def stream(self, messages):
-                return llm.stream(messages)
-
         def tracer(event: AgentEvent, messages):
             events.append(event)
             _post("event", event)          # 真流式：事件发生即入队
@@ -284,7 +269,10 @@ def create_app(
             eff_config = config or AgentConfig()
             if req.mode is not None and req.mode != eff_config.mode:
                 eff_config = replace(eff_config, mode=req.mode)
-            agent = Agent(CancellableLLM(), registry, eff_config, tracers=[tracer])
+            # MINI-23：协作式取消上收为 Agent 本体能力（cancel_event 两个检查点：
+            # 循环顶/工具执行前），CancellableLLM 包装层退役——语义不变，少一层壳
+            agent = Agent(llm, registry, eff_config, tracers=[tracer],
+                          cancel_event=cancelled)
             # MA-10：运行开始即占位——GET /runs/{id} 在运行中即可读到 status=running
             record_put(run_id, "running", [], None)
             threading.Thread(target=worker, daemon=True, name=f"agent-{run_id}").start()
