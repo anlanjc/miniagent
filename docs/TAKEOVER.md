@@ -29,7 +29,7 @@
 - **E1 多 Agent 协作拓扑 ✅ 已交付**：supervisor.py（中心路由 + 能力化 worker + 聚合预算 + run_many 并发派发，锁只护账目）；论证见 [supervisor_adr.md](supervisor_adr.md)，测试 14 项。
 - **E2 与 memomind 打通 ✅ 已交付**：memory_tool.py（remember/recall 挂长期记忆，跨会话 demo examples/demo_memory.py，缺依赖优雅降级）；论证见 [memory_adr.md](memory_adr.md)，测试 11 项。CI 口径（评审 4.0 MINI-3）：ci.yml 自动 checkout memomind 姊妹仓到 `parents[2]/memomind`（workspace 旁路），11 项集成测试在 CI 真跑；独立环境缺姊妹仓时 test_memory_tool.py 整模块 skip（模块级守卫兜底，不误红）。
 - **E3 工具权限系统 ✅ 已交付**：permissions.py（只读/写入/危险三级 + DynamicRule 动态判级 + 人工确认通道 + 审计留痕）；论证见 [permissions_adr.md](permissions_adr.md)，测试 13 项。
-- **接手后的新候选**（2026-11-28 状态更新：N1/N2 已交付，N3 如实留档）：
+- **接手后的新候选**（2026-11-29 状态更新：N1/N2/N4 已交付，N3 如实留档）：
   - **N1 fc 消息回填改严格 role:"tool" 协议 ✅ 已交付（MINI-14）**：assistant 侧结构化
     tool_calls + tool_call_id 配对回传，串行/并行/死循环提醒三路径统一；与上下文压缩的
     正交性（配对原子性）一并解决；fc 回归全绿，真模型冒烟并入复测窗口。见
@@ -42,9 +42,15 @@
     超时矩阵），当前以"协作式取消（MINI-23 已上收 Agent 本体：cancel_event 双检查点
     + stopped_reason=cancelled + checkpoint 可续跑）+ 子预算熔断兜底 + 诚实边界声明"
     覆盖，验收 = 超时工具的墙钟断言 + 资源回收验证。
+  - **N4 异步人工审批（挂起-决议-恢复）✅ 已交付（MINI-27/28）**：审批 = confirmer 缝的
+    异步实现（check 二态签名不动、主循环零改动）；ApprovalHub 三唤醒源（决议>取消>
+    超时默认拒绝）+ 迟到决议丢弃 + 全量审计；服务层 approval_timeout 一参接入
+    （SSE approval 帧 + POST 决议端点 + 控制台按钮）；拒绝理由回灌模型改道。
+    见 [approval_adr.md](approval_adr.md) 与 ADR-13。
   - **已交付的新扩展（丰富度批 2026-11-28，原计划外）**：零依赖 MCP Host（MINI-17，
     跨仓接 askbi 真实 server）✅、步级耗时归因 /runs/{id}/trace（MINI-18）✅、
-    react Action Input 嵌套 JSON 平衡解析修复（MINI-16）✅。
+    react Action Input 嵌套 JSON 平衡解析修复（MINI-16）✅、token 步级归因
+    （MINI-29）✅、轨迹评测 +2 审批路径 14/14（MINI-30）✅。
 
 ## 4. 讲述脚本（3 分钟版）
 

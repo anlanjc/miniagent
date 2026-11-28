@@ -210,3 +210,33 @@ cd miniagent
 - **终态**：全量 **232 passed**（203 基线零破坏，实跑 2026-11-28）；ruff 全仓
   **0 告警**；eval_gate 本地演练 exit 0；轨迹评测 12/12。
 - **真模型复测窗口**：仍为**待批现金项**（≤¥2），EVIDENCE §10 挂账不变。
+
+## 12. 第三批：异步人工审批 + token 步级归因（2026-11-29，MINI-27~30）
+
+> 零现金五车道：ApprovalHub 核心 / API 审批接线 / token 归因 / 轨迹 +2 / 文档
+> 素材。四提交 37207d2 / 546d72f / f5d88a9 / 2493b4a。JD 词频矩阵盘点后确认
+> 多 Agent（supervisor+swarm）/记忆/MCP/fc/评测均有覆盖，真缝隙是"挂起式
+> 人工审批"与"步级 token 归因"两块（沙箱治理 + 可观测纵深）。
+
+- **MINI-27 ApprovalHub**（approvals.py 新模块）：审批 = 权限闸 confirmer 缝的
+  异步实现——confirmer 出口扩为 bool|str（False 原文案**逐字保留**，str 拒绝
+  理由透传进审计与 permission_denied）；confirm 在执行线程内挂起，唤醒源优先级
+  **决议 > 取消 > 超时默认拒绝**；resolve 迟到决议如实丢弃（返回 False）；
+  log 全量审计。ToolGate.check 二态签名不动、Agent 主循环零逻辑改动。
+  顺带修毛刺：permissions.py 重复 @dataclass、AgentEvent 注释漏 permission_denied。
+- **MINI-28 服务层接线**：create_app 新参 approval_timeout/permission_config
+  （缺省 None=零行为变化，存量口径不动）；per-run hub 注册表 + GET/POST
+  /runs/{id}/approvals[/{key}] 两端点 + SSE approval 帧（payload 自带
+  type=approval_request 旧客户端兼容）+ hub 审计随 tokens 落册；控制台批准/
+  拒绝按钮直连决议端点。**服务层首次接权限闸**。
+- **MINI-29 token 步级归因**：timings 记录扩 tokens 四键（llm_in/llm_out/
+  comp_in/comp_out）——LLM 主调用与压缩摘要两笔账分开，trace 端点四键聚合，
+  控制台展示；与 MINI-18 耗时归因同源同消费。
+- **MINI-30 轨迹 +2**：traj13 审批批准（副作用落地+hub 审计核验）/traj14 拒绝
+  改道（理由回灌+副作用不落地）→ 14/14 进门禁（期望值与红例 fixture 同步）；
+  demo_approval.py 三场景零网络。**修一个真 flake**：并行批执行顺序取决于线程
+  调度，顺序断言改顺序无关（前三轮全绿是运气，全量复跑当场抓出）。
+- **终态**：全量 **253 passed**（232 基线零破坏，实跑 2026-11-29）；ruff 全仓
+  **0 告警**；eval_gate exit 0（轨迹 14/14）；run_eval/compress 产物与本批前
+  worktree 对照零漂移。
+- **真模型复测窗口**：仍为**待批现金项**（≤¥2），EVIDENCE §10 挂账不变。

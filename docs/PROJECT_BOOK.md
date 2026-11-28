@@ -2,7 +2,7 @@
 
 > 配套：[README](../README.md)（架构图+评测数字）｜[TAKEOVER](TAKEOVER.md)（重写清单与实验）｜[evals/run_eval.py](../evals/run_eval.py)（三条件对照评测）
 > 本书的代码引用一律用「模块 + 函数/类名」锚点（如 `Agent.run()`、`compress_messages`），**不写行号**——行号会随演进漂移（评审 4.0 MINI-5：旧版行号锚点曾系统性漂移 5~160 行，"逐一核对"承诺不成立，故从根上废除行号引用）；按符号用编辑器检索即可直达。
-> **快照日期：2026-11-28**（丰富度两批 MINI-14~24 后同步：fc 严格协议/runs 持久化/MCP Host/步级耗时归因/轨迹评测+CI 门禁/provider 韧性组合子/取消上收/trace 面板交付；测试总数 232 以实跑为准，分项见 [EVIDENCE.md](../EVIDENCE.md)）。
+> **快照日期：2026-11-29**（三批 MINI-27~30 同步：异步人工审批 ApprovalHub+服务层接线/token 步级归因/轨迹评测 14 条+审批两路径；测试总数 253 以实跑为准，分项见 [EVIDENCE.md](../EVIDENCE.md)）。
 
 ---
 
@@ -14,7 +14,7 @@
 
 **组合叙事**：检索增强（policy-compass）→ 工具编排（askbi）→ **底层引擎（本仓库）** → 评测量化（agenteval）→ 认知记忆（memomind）。miniagent 让你从"框架使用者"升级为"知道框架底下是什么的人"。
 
-**简历一句话版**：不依赖任何 Agent 框架自研 Agent Runtime（232 项测试，实跑口径）：双模式循环（fc 严格 role:"tool" 协议）、@tool 自动 schema、滚动摘要压缩+信息保留检查（对照实验压缩 12/12 vs 硬截断 10/12）、checkpoint 恢复、死循环三道闸、子 Agent 独立预算硬熔断委派、零依赖 MCP Host（远端工具同权限闸/超时/护栏链路，跨仓接入真实 MCP server）、步级耗时归因（/runs/{id}/trace）、运行记录 SQLite 持久化；另有长期记忆集成/权限分级+动态判级/supervisor 拓扑三个扩展（见 docs/ 各 ADR）。
+**简历一句话版**：不依赖任何 Agent 框架自研 Agent Runtime（253 项测试，实跑口径）：双模式循环（fc 严格 role:"tool" 协议）、@tool 自动 schema、滚动摘要压缩+信息保留检查（对照实验压缩 12/12 vs 硬截断 10/12）、checkpoint 恢复、死循环三道闸、子 Agent 独立预算硬熔断委派、零依赖 MCP Host（远端工具同权限闸/超时/护栏链路，跨仓接入真实 MCP server）、步级耗时+token 双归因（/runs/{id}/trace）、异步人工审批（挂起-决议-恢复，危险工具治理）、运行记录 SQLite 持久化；另有长期记忆集成/权限分级+动态判级/supervisor 拓扑三个扩展（见 docs/ 各 ADR）。
 
 ---
 
@@ -57,6 +57,8 @@
 | （JD 词频实测 74 条）"MCP" 占 30% | mcp_client.py 零依赖 Host + register_mcp_tools 同链路桥接 | "stdio 就是逐行 JSON-RPC：握手三件套/按 id 配对/通知无 id；远端工具过同一权限闸" |
 | 腾讯 Agent Harness JD 原文"状态持久化" | api.py RunArchive SQLite 写穿透 + 重启清扫 running→error | "checkpoint 管单任务续跑，run 册子管历史可查；重启即在跑改判 error，不谎报" |
 | 字节真题"长程任务变慢怎么归因" | /runs/{id}/trace：压缩/LLM/工具三段实测 + bottleneck | "LLM 慢还是工具慢看占比；为什么不用事件 ts 差分——Windows 粒度 15ms" |
+| （JD 词频实测）"沙箱/安全治理"类（10%+人审核高频追问） | approvals.py ApprovalHub + permissions.py confirmer verdict + api.py approval_timeout 接线 | "危险工具执行前挂起，POST 决议放行/拒绝；超时默认拒绝（fail-safe 不 fail-open）；拒绝理由回灌模型改道；check 二态签名不动、主循环零改动" |
+| （可观测追问）"token 花在哪一步" | timings rec tokens 四键（llm/comp 两笔账）+ trace 端点聚合 | "耗时归因和 token 归因同一张表；压缩是'为了省 token 花的 token'，必须单列" |
 
 ---
 
@@ -165,5 +167,5 @@ swarm.py 回答了"递归不挤爆 token"的完整机制：独立上下文 + 硬
 
 - 工具超时=放弃等待非强杀（Python 线程限制，协作式取消只在 LLM 调用边界生效）；token 估算为粗估；子 Agent 熔断按真实 token 账目（MA-8 已接线）。
 - **原"下一版三条"全部清账**：②/agent/run 改真流式 ✅（ADR-5，2026-10-28）；③子 Agent 预算硬熔断 ✅（MA-8，2026-11-09）；①fc 消息回填改严格 role:"tool" 协议 ✅（MINI-14，2026-11-28，docs/fc_protocol_adr.md——含与上下文压缩的配对原子性）。
-- **原创扩展已全部交付**：多 Agent 协作拓扑（supervisor.py）✅、接入 memomind 当记忆层（memory_tool.py）✅、工具权限分级+人工确认（permissions.py）✅；**丰富度批新三件**（2026-11-28）：零依赖 MCP Host（mcp_client.py，跨仓接 askbi 真实 server）✅、步级耗时归因（/runs/{id}/trace）✅、runs SQLite 持久化（重启可查）✅——TAKEOVER §3 候选 N1/N2 已清，N3（子进程沙箱强杀）如实留档为投递后项。
+- **原创扩展已全部交付**：多 Agent 协作拓扑（supervisor.py）✅、接入 memomind 当记忆层（memory_tool.py）✅、工具权限分级+人工确认（permissions.py）✅；**丰富度批新三件**（2026-11-28）：零依赖 MCP Host（mcp_client.py，跨仓接 askbi 真实 server）✅、步级耗时归因（/runs/{id}/trace）✅、runs SQLite 持久化（重启可查）✅；**第三批新两件**（2026-11-29）：异步人工审批（approvals.py 挂起-决议-恢复，N4 ✅）✅、token 步级归因 ✅——TAKEOVER §3 候选仅 N3（子进程沙箱强杀）如实留档为投递后项。
 - **评审 2.0 修复批（2026-11-09，MA-1~MA-10）**：并行超时墙钟（MA-1）、supervisor 真并发+账目锁（MA-2）、记忆跨实例串行化（MA-3）、SSE async 生成器+背压+记录 LRU（MA-4）、超时观察值凭证归一（MA-5）、协议解析异常收敛 LLMError（MA-6）、压缩收敛+memo+开销入账（MA-7）、子 Agent 熔断+防自委派（MA-8）、评测路径包含校验（MA-9）、运行记录不丢+404 契约（MA-10）——逐条教学讲解见 [fix_explainer_2026-11-09.md](fix_explainer_2026-11-09.md)。

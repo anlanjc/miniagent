@@ -169,3 +169,10 @@
 - **决策**：错误分类（LLMError.retryable/status_code，OpenAICompatibleLLM 按状态码标注：429/5xx/网络错误/200 包 HTML 可重试，401/400/协议解析不可重试）+ 两个单职责组合子——`RetryingLLM`（同供应商指数退避，解决抖动）与 `FallbackLLM`（跨供应商切换，解决故障），推荐栈 `FallbackLLM(RetryingLLM(primary), RetryingLLM(fallback))`。切换可观测（switches 计数 + last_provider）。
 - **备选与放弃**：①塞进 OpenAICompatibleLLM 一个类里（重试/切换/退避参数堆一起，测试矩阵爆炸且无法给 MockLLM 复用）；②塞进 core.py 主循环（循环代码里已堆了护栏/预算/协议恢复，再叠网络韧性违反单职责，且 LLMProvider 抽象就白做了）；③tenacity 之类重试库——零依赖人设 + 错误分类语义必须贴 LLMError，库的装饰器模型接不上"哪些错误值得重试"的领域判断。
 - **后果**：13 项韧性测试（分类 5 + 重试 4 + 切换 4 + 组合栈端到端 1），全量 227 绿；诚实边界：FallbackLLM 的 stream 沿 primary 不切换（流式首块已发无法重来），complete 才有切换语义。
+
+## ADR-13 为什么异步人工审批走 confirmer 缝而不是把 check 改三态（2026-11-29，MINI-27/28）
+
+- **背景**：权限闸的 human-in-the-loop 此前只有同步 confirmer 回调（DANGEROUS → 阻塞式提问），没有"挂起-决议-恢复"的异步流；服务层甚至没接 gate。"高危操作怎么管"是 Harness 岗标准面试题，但审批加在哪一层是设计决策：check 签名（二态 bool）、_invoke_tool 调用点、Agent 主循环三者都可能被动。
+- **决策**：**confirmer 出口扩为 bool | str**（True 放行 / str=拒绝理由透传 / False 兜底原文案，旧语义逐字保留）+ 新 `approvals.py` 提供 `ApprovalHub`——`confirm` 兼容 confirmer 签名，在工具执行线程内挂起等待（决议 > 取消 > 超时三种唤醒源，超时默认拒绝），`resolve` 从任意线程决议，`log` 全量审计。API 层 `approval_timeout` 一参接线：per-run hub 注册表 + POST 决议端点 + SSE approval 帧。**ToolGate.check 二态签名不动、Agent 主循环零逻辑改动**——审批就是 confirmer 缝的一种异步实现，与 cancel_event 同款协作式语义。
+- **备选与放弃**：①把 check 改三态（allow/deny/ask）——签名变更波及全部存量 confirmer 用例与 visible_tools 语义，且"挂起"本质不是闸的判定结果而是确认通道的实现方式；②在 core.py 工具边界加审批检查点（batch 前置审批）——要动 720 行主循环 + 决议缓存防二次 confirm，232 绿的回归风险大于收益；③hub 审计写进 result.events——审批发生在权限闸层（tracer 之下），混入事件流要改 record 序列化路径，log 随 tokens 落册（GET /runs/{id} 自动带出）已够。
+- **后果**：test_approvals 13 例 + test_api 4 例（流内第二连接决议的全程用例），全量 253 绿；轨迹评测 14/14（审批批准/拒绝改道两条轨迹进判分）。诚实边界三条：并行批中审批等待计入工具超时窗口（审批超时应小于工具超时，否则工具先超时占位、迟到决议丢弃）；审批挂起占用执行线程（进程退出会等待，生产应设小超时）；进程重启后未决审批不复活（checkpoint 续跑重放该步，重新发起审批）。详见 docs/approval_adr.md。
