@@ -59,6 +59,7 @@ python -m venv .venv
 .venv/Scripts/python examples/demo_context.py          # 触发上下文压缩
 .venv/Scripts/python examples/demo_swarm.py            # 子 Agent 委派
 .venv/Scripts/python examples/demo_mcp.py              # 跨仓闭环：接 askbi 的真实 MCP server
+.venv/Scripts/python examples/serve.py                 # 控制台 + SSE 流式 + trace 归因面板（浏览器演示）
 .venv/Scripts/python evals/run_eval.py                 # 三条件对照评测
 ```
 
