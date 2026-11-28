@@ -1,7 +1,7 @@
 """工具权限分级测试：三级分类、危险确认、审计、与 Agent 循环集成。"""
 import pytest
 
-from miniagent import Agent, AgentConfig, LLMResponse, MockLLM, ToolRegistry, tool
+from miniagent import Agent, AgentConfig, MockLLM, ToolRegistry, tool
 from miniagent.core import Agent as _Agent  # noqa: F401
 from miniagent.permissions import Permission, PermissionConfig, ToolGate
 from tests.conftest import react_final, react_step
@@ -130,7 +130,8 @@ def test_dynamic_rule_escalates_by_argument():
 
 
 def test_dynamic_rule_order_sensitive():
-    from miniagent.permissions import DynamicRule, Permission as P, param_contains_rule
+    from miniagent.permissions import DynamicRule, param_contains_rule
+    from miniagent.permissions import Permission as P
     rule1 = param_contains_rule("r1", "path", ("a",), P.WRITE)
     rule2 = DynamicRule(name="r2", matcher=lambda t, a: P.READ if a.get("path") == "a" else None)
     # rule1 先命中 → WRITE；交换顺序则 READ——顺序敏感是文档化行为

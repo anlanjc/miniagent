@@ -3,12 +3,10 @@
 用真实线程 sleep 验证三件事：并发加速、信号量上限、单工具超时不拖垮整批。
 """
 import asyncio
-import json
 import threading
 import time
 
 from miniagent import Agent, AgentConfig, LLMResponse, MockLLM, ToolCallReq, ToolRegistry, tool
-from miniagent.guard import GuardConfig
 from miniagent.parallel import ParallelToolConfig, execute_tools_async
 
 

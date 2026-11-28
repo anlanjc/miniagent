@@ -32,6 +32,7 @@ from miniagent.llm import estimate_tokens
 from miniagent.mcp_client import McpClient, StdioMcpTransport, register_mcp_tools
 from miniagent.permissions import Permission, PermissionConfig, ToolGate, param_contains_rule
 from miniagent.tools import resolve_under
+
 # ---- 基础设施自包含（不复用 evals.run_eval）----
 # 原因（mini-3 先例）：同工作区 memomind 仓有同名常规包 evals/（带 __init__.py），
 # test_memory_tool 把 memomind 根目录插入 sys.path 后会遮蔽本仓命名空间包——

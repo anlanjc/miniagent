@@ -10,7 +10,7 @@ import uvicorn
 
 from miniagent import AgentConfig, MockLLM, ToolRegistry, tool
 from miniagent.api import create_app
-from miniagent.llm import LLMResponse, ToolCallReq
+from miniagent.llm import LLMResponse
 
 HOST = "127.0.0.1"
 

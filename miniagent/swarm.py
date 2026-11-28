@@ -19,11 +19,12 @@ MINI-1（评审 4.0）：delegate_subtask 一次调用 = 子 Agent 完整多步�
 """
 from __future__ import annotations
 
-from .core import Agent, AgentConfig
 from .context import ContextConfig
+from .core import Agent, AgentConfig
 from .guard import GuardConfig
 from .llm import LLMProvider, estimate_tokens
-from .tools import Tool, ToolRegistry, tool as tool_decorator
+from .tools import Tool, ToolRegistry
+from .tools import tool as tool_decorator
 
 DELEGATE_TOOL_NAME = "delegate_subtask"
 

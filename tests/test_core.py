@@ -1,5 +1,4 @@
 """Agent 循环测试：react/fc 双模式、纠错、熔断、事件流、token 账目、压缩联动。"""
-import json
 
 from miniagent import Agent, AgentConfig, LLMResponse, MockLLM, ToolCallReq
 from miniagent.context import ContextConfig
@@ -93,7 +92,6 @@ def test_loop_guard_reminder_fed_back_then_terminate(registry):
     回灌 messages——模型永远收不到提醒，README/guard.py docstring 契约与实现不符。
     本测试证明：第 4 次 LLM 调用确实发生（给了机会）且其消息史里有提醒文本。
     """
-    from miniagent.core import LOOP_REMINDER
 
     same = react_step("查", "add", {"a": 1, "b": 1})
     llm = MockLLM([same] * 4)   # 3 次判环 → 提醒 → 无视提醒再重复 → 终止
@@ -257,6 +255,7 @@ def test_agent_rejects_unknown_mode():
     拼写变体（"React"/"fcreact"）拼出『FC 提示词却无 tools schema』的未定义行为。
     """
     import pytest
+
     from miniagent import ToolRegistry
 
     with pytest.raises(ValueError):

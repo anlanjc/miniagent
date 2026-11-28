@@ -449,7 +449,7 @@ def write_report(rows: list[dict], aborted: str | None, mode: str) -> None:
     if aborted:
         L.append(f"- **中止原因：{aborted}**")
     L += ["", "## 总体指标", "",
-          f"| 指标 | 值 |", "|---|---|",
+          "| 指标 | 值 |", "|---|---|",
           f"| pass@1 | {len(passed)}/{n} = {len(passed)/n:.1%} |",
           f"| 平均步数 | {sum(steps)/n:.2f}（min {min(steps)} / P50 {pctl(steps,50):.0f} / max {max(steps)}） |",
           f"| 平均 LLM 调用数/任务 | {sum(r['llm_calls'] for r in rows)/n:.2f} |",

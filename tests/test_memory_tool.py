@@ -4,7 +4,7 @@ import sys
 import pytest
 
 from miniagent import Agent, AgentConfig, MockLLM, ToolRegistry
-from miniagent.memory_tool import MemoryDependencyError, memomind_available, make_memory_tools
+from miniagent.memory_tool import MemoryDependencyError, make_memory_tools, memomind_available
 from tests.conftest import react_final, react_step
 
 # MINI-3（评审 4.0）兜底守卫：干净 checkout / 独立环境缺 memomind 姊妹仓时，

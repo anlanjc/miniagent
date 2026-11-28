@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from miniagent import Agent, AgentConfig, LLMResponse, MockLLM, ToolRegistry, tool
+from miniagent import Agent, AgentConfig, MockLLM, ToolRegistry, tool
 from miniagent.swarm import delegate_tool_timeouts, make_subagent_tool
 from tests.conftest import react_final, react_step
 

@@ -15,8 +15,8 @@ import pytest
 
 from miniagent import Agent, AgentConfig, MockLLM, ToolRegistry, tool
 from miniagent.swarm import (
-    DELEGATE_TOOL_NAME,
     DEFAULT_DELEGATE_TIMEOUT,
+    DELEGATE_TOOL_NAME,
     delegate_tool_timeouts,
     make_subagent_tool,
 )

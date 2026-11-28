@@ -1,5 +1,4 @@
 """护栏测试：死循环检测、token 限长、步数配置。"""
-import pytest
 
 from miniagent.guard import GuardConfig, LoopGuard, cap_tool_result
 from miniagent.llm import estimate_tokens

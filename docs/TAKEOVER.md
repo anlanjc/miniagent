@@ -39,8 +39,9 @@
     "run() 正常返回一律记 completed"的语义谎报。见 [runs_persistence_adr.md](runs_persistence_adr.md)。
   - **N3 工具执行子进程沙箱 ⏸ 如实留档（投递后项）**：把 ADR-4 的"放弃等待"升级为
     可强杀（子进程隔离）；改动最重（Windows spawn + pickle 语义 + delegate 长任务
-    超时矩阵），当前以"协作式取消 + 子预算熔断兜底 + 诚实边界声明"覆盖，验收 =
-    超时工具的墙钟断言 + 资源回收验证。
+    超时矩阵），当前以"协作式取消（MINI-23 已上收 Agent 本体：cancel_event 双检查点
+    + stopped_reason=cancelled + checkpoint 可续跑）+ 子预算熔断兜底 + 诚实边界声明"
+    覆盖，验收 = 超时工具的墙钟断言 + 资源回收验证。
   - **已交付的新扩展（丰富度批 2026-11-28，原计划外）**：零依赖 MCP Host（MINI-17，
     跨仓接 askbi 真实 server）✅、步级耗时归因 /runs/{id}/trace（MINI-18）✅、
     react Action Input 嵌套 JSON 平衡解析修复（MINI-16）✅。

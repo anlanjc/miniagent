@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from miniagent.tools import Tool, ToolError, ToolRegistry, tool
+from miniagent.tools import ToolError, ToolRegistry, tool
 
 
 def test_schema_from_type_hints():

@@ -171,3 +171,42 @@ cd miniagent
   口径（README 口径注同步）。
 - **真模型复测窗口**：N1 fc 严格协议真模型冒烟 + 30 任务 real batch 复跑 = **待批
   现金项**（历史口径 74k in/35k out ≈¥0.72），完成后本节回填新冻结口径。
+
+## 11. 第二轮丰富度批（2026-11-28 续，MINI-20~24）
+
+> 零现金六车道：简历回填 / 轨迹评测+CI 门禁 / provider 韧性组合子 / 取消上收 /
+> trace 面板。五提交 da35ee2 / e3584e1 / 26285bd / 128f298 / a2a80ea。
+
+- **MINI-20 轨迹评测**（evals/run_trajectory.py）：与 run_eval 分工——run_eval 判
+  最终产物，本评测判**过程轨迹**（expected 事件子序列按序 + forbid 禁现 +
+  expect_stopped 终态断言）；12 条机制路径（正常/改道/拒绝自纠/越界/DynamicRule
+  permission_denied/MCP 真子进程/fc 并行批/死循环止损/写后校验/串扰容错/幻觉
+  防御/压缩保真）；门禁 SystemExit(1) 对齐 askbi；判分器单测 6 项。
+  **自包含设计**（mini-3 教训复用）：不跨 evals.* 导入——memomind 同名常规包
+  遮蔽命名空间包；首版 inline build_tools 漏 import resolve_under，NameError 被
+  工具错误观察值优雅承接、轨迹判分当场抓出（评测 own 它自己的 dogfood）。
+- **MINI-21 CI 门禁**：ruff.toml 落地（E4/E7/E9/F/I/B，C408/SIM/UP 存量风格豁免
+  注释留痕），全仓 **196 基线 → 0 告警**；ci.yml 两 job（ruff 钉 0.17.4 + test
+  串联 pytest + scripts/eval_gate.py 三连）——三评测统一出口：run_eval 冻结口径
+  逐条件精确匹配、压缩保真 overall+tail==1.0（MINI-12 对象桶单独点名）、轨迹
+  12/12；失败路径单测 5 项（门禁必须证明自己会红）；跨仓 eval-gate 不设
+  （agenteval 无 miniagent 基线，不硬造）。
+- **MINI-22 provider 韧性组合子**：LLMError 加 status_code/retryable 三态分类
+  （429/5xx/网络错误/200 包 HTML 可重试；401/400/协议解析确定性失败标 False）；
+  RetryingLLM 指数退避 + FallbackLLM 跨供应商切换（switches 计数可观测）；
+  Agent 主循环零感知（组合栈端到端测试）。诚实边界：stream 沿 primary 不静默
+  切换（首块已发无法重来）。ADR-12。
+- **MINI-23 取消上收**：Agent.cancel_event 双检查点（LLM 发起前/工具执行前），
+  stopped_reason=cancelled 独立细因（此前混在 llm_error 里）+ checkpoint 落现场
+  可续跑（取消≠丢弃）；api 层 CancellableLLM 包装退役；断连端到端测试升级细因
+  断言。语义边界不动：线程不可强杀，在飞调用自然完成；子进程强杀仍是 N3。
+- **MINI-24 trace 面板 + serve 入口**：static/index.html SSE 解析留住 run_id
+  （此前被 if (ev.type) 丢弃）→ done 后渲染 /runs/{id}/trace（bottleneck + 三段
+  占比条 + 逐迭代表）；examples/serve.py 补控制台演示启动命令（此前缺入口）。
+  curl 链路验证：控制台页含渲染逻辑 / done 帧 run_id / trace 端点归因全通。
+- **简历回填（车道 A，仓外）**：主简历 + 三变体 miniagent bullet 统一（口径分叉
+  修复：171/115/115 三处不一致 → 同一版本），证据链.md 115→232；PDF Edge 无头
+  重生成 + A4 一页核验 + 关键数字落版抽查全过。
+- **终态**：全量 **232 passed**（203 基线零破坏，实跑 2026-11-28）；ruff 全仓
+  **0 告警**；eval_gate 本地演练 exit 0；轨迹评测 12/12。
+- **真模型复测窗口**：仍为**待批现金项**（≤¥2），EVIDENCE §10 挂账不变。

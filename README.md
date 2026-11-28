@@ -2,9 +2,9 @@
 
 > 零 Agent 框架依赖（不用 LangChain/LangGraph），纯 Python 实现 Agent 循环、工具注册、
 > 上下文工程、checkpoint 恢复、死循环护栏与子 Agent 委派。
-> **203 项 pytest 全绿（全 mock 无网络，2026-11-28 实跑口径）｜12 任务 × 3 条件对照评测数字见下文。**
+> **232 项 pytest 全绿（全 mock 无网络，2026-11-28 实跑口径）｜12 任务 × 3 条件对照评测数字见下文。**
 >
-> [![CI](https://github.com/anlanjc/miniagent/actions/workflows/ci.yml/badge.svg)](https://github.com/anlanjc/miniagent/actions/workflows/ci.yml) [![tests](https://img.shields.io/badge/pytest-203%20passed-brightgreen)]() [![deps](https://img.shields.io/badge/依赖-零框架·纯实现-blue)]() [![评测](https://img.shields.io/badge/对照评测-12任务×3条件-blue)]() [![MCP](https://img.shields.io/badge/MCP-零依赖Host·同链路受控-blue)]()
+> [![CI](https://github.com/anlanjc/miniagent/actions/workflows/ci.yml/badge.svg)](https://github.com/anlanjc/miniagent/actions/workflows/ci.yml) [![tests](https://img.shields.io/badge/pytest-232%20passed-brightgreen)]() [![deps](https://img.shields.io/badge/依赖-零框架·纯实现-blue)]() [![评测](https://img.shields.io/badge/对照评测-12任务×3条件-blue)]() [![MCP](https://img.shields.io/badge/MCP-零依赖Host·同链路受控-blue)]()
 
 ## 架构总览
 
@@ -54,12 +54,12 @@ flowchart TB
 ```bash
 python -m venv .venv
 .venv/Scripts/python -m pip install -i https://pypi.org/simple/ -r requirements.txt
-.venv/Scripts/python -m pytest -q                      # 203 passed（总数以实跑为准，分项见 EVIDENCE）
+.venv/Scripts/python -m pytest -q                      # 232 passed（总数以实跑为准，分项见 EVIDENCE）
 .venv/Scripts/python examples/demo_tools.py            # 多工具任务
 .venv/Scripts/python examples/demo_context.py          # 触发上下文压缩
 .venv/Scripts/python examples/demo_swarm.py            # 子 Agent 委派
 .venv/Scripts/python examples/demo_mcp.py              # 跨仓闭环：接 askbi 的真实 MCP server
-.venv/Scripts/python examples/serve.py                 # 控制台 + SSE 流式 + trace 归因面板（浏览器演示）
+.venv/Scripts/python serve.py                          # 控制台 + SSE 流式 + trace 归因面板（浏览器演示，端口 8780）
 .venv/Scripts/python evals/run_eval.py                 # 三条件对照评测
 ```
 
@@ -150,7 +150,7 @@ set MINIAGENT_LLM_MODEL=deepseek-v4-flash-0731
 miniagent/
 ├── miniagent/          # 包：core/llm/tools/context/guard/memory/swarm/supervisor/
 │                       #      permissions/parallel/api/memory_tool/mcp_client
-├── tests/              # 203 项测试（全 mock，无网络；MCP 含真子进程 stdio 往返）
+├── tests/              # 232 项测试（全 mock，无网络；MCP 含真子进程 stdio 往返）
 ├── examples/           # 6 个确定性 demo + real_smoke.py（配 key 跑真模型）
 ├── evals/              # 12 任务 × 3 条件对照评测 + 压缩保真度评测 + eval_results.json
 ├── static/             # 单文件控制台页（SSE 流式渲染）
@@ -172,6 +172,12 @@ miniagent/
 - fc 模式的消息回填已升级为**严格 role:"tool" 协议**（2026-11-28，TAKEOVER N1
   交付）：assistant 侧结构化 tool_calls + tool_call_id 配对回传，react 文本镜像
   不动；与上下文压缩的正交性（配对原子性）见 docs/fc_protocol_adr.md。
+- 协作式取消已上收 **Agent 本体**（MINI-23）：cancel_event 双检查点（LLM 发起前
+  / 工具执行前），stopped_reason=cancelled 独立细因，checkpoint 落现场可续跑；
+  线程不可强杀的边界不动（子进程强杀仍是 N3 投递后项）。
+- provider 韧性组合子（MINI-22）：LLMError 错误分类（retryable 三态）+
+  RetryingLLM 指数退避 + FallbackLLM 跨供应商切换（switches 计数可观测），
+  推荐栈 FallbackLLM(RetryingLLM(p), RetryingLLM(f))——Agent 主循环零感知。
 
 ## 长期记忆集成（miniagent × memomind，原创）
 
