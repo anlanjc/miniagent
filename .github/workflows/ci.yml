@@ -4,8 +4,22 @@ on:
     branches: [main]
   pull_request:
 jobs:
+  # MINI-21（2026-11-28）：对齐 askbi ci.yml 的门禁语义——ruff 只挡新增 +
+  # 评测"失败显式 exit 1"（此前评测结果只是报告数字，CI 恒绿的假门禁不设）。
+  ruff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # 钉与本地收敛时同版本（ruff.toml 的规则集按 0.17.4 语义校准）
+      - run: pip install ruff==0.17.4
+      - run: ruff check .
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       # MINI-3（评审 4.0）：拉取姊妹仓 memomind——test_memory_tool.py 的 11 项
@@ -30,3 +44,16 @@ jobs:
           pip install networkx
       - name: Test（全 mock 无网络）
         run: pytest -q
+      # ---- 评测门禁三连（scripts/eval_gate.py 统一出口：任一劣化 SystemExit(1)）----
+      - name: Eval gate（三条件对照 + 压缩保真 + 轨迹，全 mock 确定性口径）
+        run: python scripts/eval_gate.py
+      - name: Upload eval artifacts（失败也留报告）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-results
+          path: |
+            evals/eval_results.json
+            evals/trajectory_results.json
+            evals/artifacts/compress_fidelity_ci.json
+          if-no-files-found: ignore

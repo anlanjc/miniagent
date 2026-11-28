@@ -120,8 +120,8 @@ def test_trace_endpoint_attribution():
                      ToolRegistry([add]), AgentConfig(mode="react"))
     client = TestClient(app)
     resp = client.post("/agent/run", json={"task": "2+3"})
-    done = [l for l in resp.text.splitlines()
-            if l.startswith("data:") and "final" in l][-1]
+    done = [ln for ln in resp.text.splitlines()
+            if ln.startswith("data:") and "final" in ln][-1]
     run_id = json.loads(done[5:])["run_id"]
 
     trace = client.get(f"/runs/{run_id}/trace")
@@ -161,8 +161,8 @@ def test_timings_survive_persistence_restart(tmp_path):
                       AgentConfig(mode="react"), record_db_path=str(db))
     c1 = TestClient(app1)
     resp = c1.post("/agent/run", json={"task": "1+1"})
-    done = [l for l in resp.text.splitlines()
-            if l.startswith("data:") and "final" in l][-1]
+    done = [ln for ln in resp.text.splitlines()
+            if ln.startswith("data:") and "final" in ln][-1]
     run_id = json.loads(done[5:])["run_id"]
 
     app2 = create_app(MockLLM([]), ToolRegistry([add]),

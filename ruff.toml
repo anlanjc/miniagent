@@ -1,0 +1,22 @@
+# miniagent lint 门禁（2026-11-28，MINI-21）：与 askbi ci.yml 的 ruff job 同语义——
+# 存量风格豁免按注释留痕，只挡新增违规。规则取舍：
+# - E4/E7/E9/F：正确性基本盘（默认集）
+# - I：import 排序（--fix 可全自动，收敛成本低）
+# - B：bugbear 常见陷阱（裸 except/可变默认参数/循环变量绑定）
+# - E501 豁免：中文注释行宽不可控（line-length 只作参考值）
+# - C408/SIM/UP/ANN/RUF 不选：存量代码 dict() 构造与旧式注解是既定风格，
+#   全量改造属 churn 无收益（与 askbi ruff.toml 的"只挡新增"取舍一致）
+target-version = "py312"
+line-length = 120
+
+[lint]
+select = ["E4", "E7", "E9", "F", "I", "B"]
+ignore = ["E501"]
+
+[lint.per-file-ignores]
+# 测试/评测/示例的 sys.path 注入必须在 import 之前（E402 既有模式）
+"tests/*" = ["E402"]
+"evals/*" = ["E402", "S307"]
+"examples/*" = ["E402"]
+# eval 白名单已校验的 calc（评测语料工具，与 run_eval 同款）
+"scripts/*" = ["E402", "S307"]

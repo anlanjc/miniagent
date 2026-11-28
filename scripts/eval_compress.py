@@ -96,12 +96,13 @@ def main() -> None:
                     help="产物标签（baseline=修复前口径 / postfix=修复后口径）")
     args = ap.parse_args()
 
-    groups = [json.loads(l) for l in DATASET.read_text(encoding="utf-8").splitlines() if l.strip()]
+    groups = [json.loads(line) for line in DATASET.read_text(encoding="utf-8").splitlines() if line.strip()]
     summarizer = ExtractiveSummarizerLLM(SUMMARY_LIMIT)
 
     per_group: list[dict] = []
     buckets: dict[str, dict] = {}
-    fit_fallback_groups: list[str] = []
+    # fit 兜底触发的归因收集口（报告节按需启用，当前口径未消费）
+    fit_fallback_groups: list[str] = []  # noqa: F841
     dropped_keys_false_positives: list[dict] = []
     dropped_keys_missed: list[dict] = []
     n_facts = pre_hits = post_hits = 0

@@ -1,12 +1,10 @@
 """子 Agent 委派与 checkpoint 恢复测试。"""
-import json
 
-from miniagent import Agent, AgentConfig, LLMResponse, MockLLM, ToolRegistry, tool
+from miniagent import Agent, AgentConfig, MockLLM, ToolRegistry, tool
 from miniagent.guard import GuardConfig
 from miniagent.memory import CheckpointStore
 from miniagent.swarm import make_subagent_tool
 from tests.conftest import react_final, react_step
-
 
 # ---------------- 子 Agent 委派 ---------------- #
 

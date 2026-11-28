@@ -27,16 +27,15 @@ def test_run_endpoint_streams_events():
     body = resp.text
     assert "event: run" in body and "event: done" in body
     assert '"type": "tool_call"' in body.replace(", ", ", ") or '"type":"tool_call"' in body or '"type": "tool_call"' in body
-    done_line = [l for l in body.splitlines() if l.startswith("data:") and "final" in l][-1]
+    done_line = [ln for ln in body.splitlines() if ln.startswith("data:") and "final" in ln][-1]
     payload = json.loads(done_line[5:])
     assert payload["final"] == "42" and payload["steps"] == 1
-    run_id = payload["run_id"]
 
 
 def test_get_run_returns_recorded_events():
     client, _ = make_client([react_final("直接答案")])
     resp = client.post("/agent/run", json={"task": "x"})
-    done_line = [l for l in resp.text.splitlines() if l.startswith("data:") and "final" in l][-1]
+    done_line = [ln for ln in resp.text.splitlines() if ln.startswith("data:") and "final" in ln][-1]
     run_id = json.loads(done_line[5:])["run_id"]
 
     detail = client.get(f"/runs/{run_id}").json()
@@ -559,8 +558,8 @@ def _make_db_client(script, db_path):
 
 
 def _final_run_id(resp) -> str:
-    done_line = [l for l in resp.text.splitlines()
-                 if l.startswith("data:") and "final" in l][-1]
+    done_line = [ln for ln in resp.text.splitlines()
+                 if ln.startswith("data:") and "final" in ln][-1]
     return json.loads(done_line[5:])["run_id"]
 
 

@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from miniagent import Agent, AgentConfig, LLMResponse, MockLLM, ToolCallReq, ToolRegistry, tool  # noqa: E402
+from miniagent import Agent, AgentConfig, LLMResponse, MockLLM, ToolRegistry, tool  # noqa: E402
 from miniagent.mcp_client import connect_stdio, register_mcp_tools  # noqa: E402
 from miniagent.permissions import PermissionConfig, ToolGate  # noqa: E402
 

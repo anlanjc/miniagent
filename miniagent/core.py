@@ -227,7 +227,7 @@ def _assistant_tool_calls_msg(reqs: list[ToolCallReq], ids: list[str],
             {"id": cid, "type": "function",
              "function": {"name": r.name,
                           "arguments": json.dumps(r.arguments, ensure_ascii=False)}}
-            for cid, r in zip(ids, reqs)
+            for cid, r in zip(ids, reqs, strict=True)
         ],
     }
 
@@ -635,7 +635,7 @@ class Agent:
                     # react 消息镜像（ADR-9 补记）：回灌模型的真实文本而非合成的 FC JSON——
                     # 消息史不再"教"模型 FC 格式（串扰的深层根因）
                     messages.append({"role": "assistant", "content": mirror_text})
-                    for req, oc in zip(batch, outcomes):
+                    for _req, oc in zip(batch, outcomes, strict=True):
                         obs, etype = _normalize_outcome(oc)
                         self._emit(events, etype, obs, step, messages)
                         messages.append({"role": "user",
@@ -644,7 +644,7 @@ class Agent:
                     # MINI-14 严格协议：单条 assistant.tool_calls + 按序 N 条 tool 响应
                     ids = _call_ids(batch, run_id, step)
                     messages.append(_assistant_tool_calls_msg(batch, ids))
-                    for (req, oc), cid in zip(zip(batch, outcomes), ids):
+                    for (_req, oc), cid in zip(zip(batch, outcomes, strict=True), ids, strict=True):
                         obs, etype = _normalize_outcome(oc)
                         self._emit(events, etype, obs, step, messages)
                         messages.append({"role": "tool", "tool_call_id": cid,
@@ -663,7 +663,7 @@ class Agent:
                 # react 文本镜像不动（ADR-9 结论保持）。
                 ids = _call_ids(batch, run_id, step)
                 messages.append(_assistant_tool_calls_msg(batch, ids, content=resp.content))
-                for req, cid in zip(batch, ids):
+                for req, cid in zip(batch, ids, strict=True):
                     observation = self._execute_tool(req, step, events, messages)
                     messages.append({"role": "tool", "tool_call_id": cid,
                                      "content": observation})

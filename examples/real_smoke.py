@@ -29,6 +29,7 @@ def main() -> None:
     parse_retries = sum(1 for e in result.events if e.type == "thought") - result.steps - (
         1 if result.final else 0
     )
+    _ = parse_retries   # 展示值：真模型协议格式违反率的粗估（评审口径）
     print(f"stopped_reason: {result.stopped_reason}")
     print(f"steps: {result.steps}  tokens: {result.tokens_in}in/{result.tokens_out}out")
     for ev in result.events:
