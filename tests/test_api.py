@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from miniagent import AgentConfig, LLMResponse, MockLLM, ToolRegistry, tool
 from miniagent.api import create_app
+from miniagent.permissions import Permission, PermissionConfig
 from tests.conftest import react_final, react_step
 
 
@@ -661,3 +662,135 @@ def test_disconnect_cancellation_stops_worker_before_next_llm_call():
     assert not any(e["type"] == "final" for e in body["events"])
     assert len(llm.calls) == 2, (
         f"止损应在第 3 次 LLM 调用之前（实际 {len(llm.calls)} 次）")
+
+
+# ---------- MINI-28：异步人工审批（挂起-决议-恢复）----------
+
+def _approval_app(script, calls: list, approval_timeout=30.0):
+    """危险工具 purge + 只读 lookup 的服务层（approval_timeout 给定即挂审批通道）。"""
+    @tool
+    def purge(table: str) -> str:
+        """危险：清空表"""
+        calls.append(table)
+        return f"已清空 {table}"
+
+    @tool
+    def lookup(query: str) -> str:
+        """只读查询"""
+        return f"命中:{query}"
+
+    llm = MockLLM(script)
+    app = create_app(
+        llm, ToolRegistry([purge, lookup]), AgentConfig(mode="react"),
+        approval_timeout=approval_timeout,
+        permission_config=PermissionConfig(
+            classifications={"purge": Permission.DANGEROUS}),
+    )
+    return app, llm
+
+
+def _run_id_from(buf: str) -> str:
+    data_part = buf.split("event: run", 1)[1].split("data: ", 1)[1]
+    return json.loads(data_part.split("\n", 1)[0])["run_id"]
+
+
+def test_approval_flow_approve_via_endpoint():
+    """挂起 → SSE approval 帧 → 第二连接 POST 决议 → 恢复执行，审计落册。"""
+    calls: list[str] = []
+    script = [react_step("清理", "purge", {"table": "users"}), react_final("清完了")]
+    app, _ = _approval_app(script, calls)
+    c1, c2 = TestClient(app), TestClient(app)
+
+    run_id, approval_key = None, None
+    with c1.stream("POST", "/agent/run", json={"task": "清空 users"}) as resp:
+        buf = ""
+        for chunk in resp.iter_raw():
+            buf += chunk.decode("utf-8", errors="replace")
+            if run_id is None and "event: run" in buf:
+                run_id = _run_id_from(buf)
+            if "event: approval" in buf and approval_key is None:
+                data_part = buf.split("event: approval", 1)[1].split("data: ", 1)[1]
+                approval_key = json.loads(data_part.split("\n", 1)[0])["key"]
+                r = c2.post(f"/runs/{run_id}/approvals/{approval_key}",
+                            json={"approved": True})
+                assert r.status_code == 200 and r.json()["resolved"] is True
+            if "event: done" in buf:
+                break
+    assert approval_key, "必须收到 approval 帧"
+    detail = c2.get(f"/runs/{run_id}").json()
+    assert detail["stopped_reason"] == "completed"
+    assert calls == ["users"], "批准后副作用必须落地"
+    assert detail["approvals"][0]["approved"] is True, "审批审计必须随 run 落册"
+    obs = [e for e in detail["events"] if e["type"] == "observation"]
+    assert any("已清空 users" in e["payload"] for e in obs)
+
+
+def test_approval_flow_deny_reason_feeds_back():
+    """拒绝流：理由经 permission_denied 事件回灌模型改道，副作用不落地。"""
+    calls: list[str] = []
+    script = [react_step("清理", "purge", {"table": "users"}),
+              react_step("改查", "lookup", {"query": "users"}),
+              react_final("已改只读")]
+    app, _ = _approval_app(script, calls)
+    c1, c2 = TestClient(app), TestClient(app)
+
+    run_id, approval_key = None, None
+    with c1.stream("POST", "/agent/run", json={"task": "清空 users"}) as resp:
+        buf = ""
+        for chunk in resp.iter_raw():
+            buf += chunk.decode("utf-8", errors="replace")
+            if run_id is None and "event: run" in buf:
+                run_id = _run_id_from(buf)
+            if "event: approval" in buf and approval_key is None:
+                data_part = buf.split("event: approval", 1)[1].split("data: ", 1)[1]
+                approval_key = json.loads(data_part.split("\n", 1)[0])["key"]
+                r = c2.post(f"/runs/{run_id}/approvals/{approval_key}",
+                            json={"approved": False, "reason": "生产表禁止清空"})
+                assert r.status_code == 200 and r.json()["resolved"] is True
+            if "event: done" in buf:
+                break
+    assert approval_key
+    detail = c2.get(f"/runs/{run_id}").json()
+    assert detail["stopped_reason"] == "completed"
+    assert calls == [], "拒绝的工具副作用不得落地"
+    denied = [e for e in detail["events"] if e["type"] == "permission_denied"]
+    assert any("生产表禁止清空" in e["payload"] for e in denied), "拒绝理由必须回灌"
+    assert detail["approvals"][0]["approved"] is False
+
+
+def test_approval_endpoints_404_and_closed_registry():
+    """404 契约与注册表封闭：未知 run 404；运行结束后 hub 出表（POST 404、GET 空表）。"""
+    calls: list[str] = []
+    app, _ = _approval_app([react_final("直接完成")], calls)
+    client = TestClient(app)
+    assert client.get("/runs/unknown/approvals").status_code == 404
+
+    resp = client.post("/agent/run", json={"task": "x"})   # 无危险调用，全程不挂起
+    done_line = [ln for ln in resp.text.splitlines()
+                 if ln.startswith("data:") and "final" in ln][-1]
+    run_id = json.loads(done_line[5:])["run_id"]
+    assert client.post(f"/runs/{run_id}/approvals/a1",
+                       json={"approved": True}).status_code == 404
+    assert client.get(f"/runs/{run_id}/approvals").json()["pending"] == []
+
+
+def test_no_approval_config_keeps_legacy_behavior():
+    """缺省（approval_timeout/permission_config=None）零行为变化：服务层无闸，
+    危险工具直接执行，记录不带 approvals 键（与 MINI-28 之前口径一致）。"""
+    calls: list[str] = []
+
+    @tool
+    def purge(table: str) -> str:
+        """危险：清空表"""
+        calls.append(table)
+        return f"已清空 {table}"
+
+    llm = MockLLM([react_step("清理", "purge", {"table": "users"}), react_final("清完了")])
+    client = TestClient(create_app(llm, ToolRegistry([purge]), AgentConfig(mode="react")))
+    resp = client.post("/agent/run", json={"task": "清空 users"})
+    done_line = [ln for ln in resp.text.splitlines()
+                 if ln.startswith("data:") and "final" in ln][-1]
+    run_id = json.loads(done_line[5:])["run_id"]
+    detail = client.get(f"/runs/{run_id}").json()
+    assert calls == ["users"], "未接审批时行为必须与旧版完全一致"
+    assert "approvals" not in detail

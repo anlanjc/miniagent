@@ -8,6 +8,11 @@ GET  /runs/{id}  → 该次运行的完整事件与 token 账目（含 status: r
                    记账从 gen 移到 worker，错误与断连运行的记录不再丢失）。
                    MINI-15：create_app(record_db_path=...) 启用 SQLite 写穿透后，
                    重启进程仍可查（内存 LRU+TTL 语义不变，查不到回库读取）。
+GET/POST /runs/{id}/approvals[/{key}] → 异步人工审批（MINI-28）：危险工具执行前
+                   经 ApprovalHub 挂起（SSE approval 帧 + GET 可查未决清单），
+                   POST {approved, reason} 决议后放行/拒绝（拒绝理由回灌模型可改道）。
+                   审批是权限闸 confirmer 缝的异步实现（approvals.py），主循环零改动；
+                   approval_timeout=None（缺省）时不接审批，零行为变化。
 
 并发与内存边界（评审 2.0 MA-4）：
 - 生成器是 async 的：不再阻塞 anyio 线程池 token——旧版同步生成器阻塞在
@@ -35,8 +40,10 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
+from .approvals import ApprovalHub
 from .core import Agent, AgentConfig, AgentEvent
 from .llm import LLMProvider
+from .permissions import PermissionConfig, ToolGate
 from .tools import ToolRegistry
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
@@ -48,6 +55,12 @@ class RunRequest(BaseModel):
     # 传 mode 静默被忽略。None=沿用服务端配置（缺省不劫持 fc 服务端）；显式
     # react/fc 覆盖服务端配置；白名单外 pydantic 直接 422。
     mode: Literal["react", "fc"] | None = None
+
+
+class ApprovalDecision(BaseModel):
+    """人工审批决议（POST /runs/{id}/approvals/{key} 的请求体）。"""
+    approved: bool
+    reason: str = ""   # 拒绝理由会回灌给模型（permission_denied 事件），可据此改道
 
 
 class RunRecordStore:
@@ -185,6 +198,11 @@ def create_app(
     record_ttl_seconds: float = 1800.0,
     record_db_path: str | Path | None = None,
     record_archive_max_rows: int = 1000,
+    # MINI-28：异步人工审批（可选）。approval_timeout 给定才挂审批通道
+    # （危险工具执行前挂起等 POST 决议）；permission_config 给定则服务层
+    # 接权限闸（缺省全 READ，危险类按需声明）。两者都缺省 = 零行为变化。
+    approval_timeout: float | None = None,
+    permission_config: PermissionConfig | None = None,
 ) -> FastAPI:
     app = FastAPI(title="miniagent")
     records = RunRecordStore(record_max_entries, record_ttl_seconds)
@@ -211,6 +229,10 @@ def create_app(
         return rec
 
     agent_slots = threading.Semaphore(max(1, max_concurrent_agents))
+    # MINI-28：per-run 审批中枢注册表——approve/deny 端点据此路由决议；
+    # worker 收尾时清理（running 记录同理：挂起审批随运行结束而封闭）
+    hubs: dict[str, ApprovalHub] = {}
+    hubs_lock = threading.Lock()
 
     @app.post("/agent/run")
     async def run_agent(req: RunRequest):
@@ -236,6 +258,20 @@ def create_app(
             except RuntimeError:
                 pass   # 事件循环已关（客户端与 portal 都没了）：worker 照常收尾
 
+        # MINI-28：审批接线（可选）——hub 的 on_request 借 _post 发 SSE
+        # approval 帧；confirmer 即 hub.confirm（挂起在 worker 线程内，
+        # 与 cancel_event 同款协作式语义）。缺省不接，零行为变化。
+        hub: ApprovalHub | None = None
+        gate = None
+        if permission_config is not None or approval_timeout is not None:
+            if approval_timeout is not None:
+                hub = ApprovalHub(timeout=approval_timeout, cancel_event=cancelled,
+                                  on_request=lambda payload: _post("approval", payload))
+                with hubs_lock:
+                    hubs[run_id] = hub
+            gate = ToolGate(permission_config or PermissionConfig(),
+                            confirmer=hub.confirm if hub is not None else None)
+
         def worker():
             try:
                 result = agent.run(req.task, run_id=run_id)
@@ -248,13 +284,17 @@ def create_app(
                 # stopped_reason。
                 status = ("completed" if result.stopped_reason == "completed"
                           else "error")
-                record_put(
-                    run_id, status,
-                    [json.loads(e.to_json()) for e in result.events],
-                    {"tokens_in": result.tokens_in, "tokens_out": result.tokens_out,
-                     "steps": result.steps, "stopped_reason": result.stopped_reason,
-                     "timings": result.timings},
-                )
+                tokens_record: dict[str, Any] = {
+                    "tokens_in": result.tokens_in, "tokens_out": result.tokens_out,
+                    "steps": result.steps, "stopped_reason": result.stopped_reason,
+                    "timings": result.timings,
+                }
+                if hub is not None:
+                    # MINI-28：审批审计随 run 落册（GET /runs/{id} 经 tokens 键自动带出）
+                    tokens_record["approvals"] = list(hub.log)
+                record_put(run_id, status,
+                           [json.loads(e.to_json()) for e in result.events],
+                           tokens_record)
                 _post("__done__", result)
             except Exception as e:  # noqa: BLE001 - 后台线程错误转 error 帧不崩连接
                 record_put(run_id, "error",
@@ -262,6 +302,9 @@ def create_app(
                 _post("__error__", e)
             finally:
                 agent_slots.release()
+                if hub is not None:
+                    with hubs_lock:
+                        hubs.pop(run_id, None)
 
         try:
             # MINI-10（评审4.0）：客户端 mode 接线——None 沿用服务端配置，显式值覆盖。
@@ -272,7 +315,7 @@ def create_app(
             # MINI-23：协作式取消上收为 Agent 本体能力（cancel_event 两个检查点：
             # 循环顶/工具执行前），CancellableLLM 包装层退役——语义不变，少一层壳
             agent = Agent(llm, registry, eff_config, tracers=[tracer],
-                          cancel_event=cancelled)
+                          cancel_event=cancelled, gate=gate)
             # MA-10：运行开始即占位——GET /runs/{id} 在运行中即可读到 status=running
             record_put(run_id, "running", [], None)
             threading.Thread(target=worker, daemon=True, name=f"agent-{run_id}").start()
@@ -296,6 +339,11 @@ def create_app(
                     kind, obj = await aq.get()
                     if kind == "event":
                         yield f"data: {obj.to_json()}\n\n"
+                    elif kind == "approval":
+                        # MINI-28：审批请求帧——payload 自带 type=approval_request，
+                        # 旧客户端按普通事件渲染，控制台据此挂批准/拒绝按钮
+                        yield ("event: approval\ndata: "
+                               + json.dumps(obj, ensure_ascii=False) + "\n\n")
                     elif kind == "__done__":
                         result = obj
                         yield (
@@ -377,6 +425,32 @@ def create_app(
         if rec["tokens"]:
             out.update(rec["tokens"])
         return out
+
+    @app.get("/runs/{run_id}/approvals")
+    def list_approvals(run_id: str):
+        """当前未决审批快照（MINI-28）：运行不存在 404；无审批通道/无未决为空表。"""
+        with hubs_lock:
+            hub = hubs.get(run_id)
+        pending = hub.pending() if hub is not None else []
+        if hub is None and record_get(run_id) is None:
+            raise HTTPException(status_code=404, detail=f"运行记录不存在或已过期: {run_id}")
+        return {"run_id": run_id, "pending": pending}
+
+    @app.post("/runs/{run_id}/approvals/{key}")
+    def resolve_approval(run_id: str, key: str, decision: ApprovalDecision):
+        """人工决议一条挂起的审批（MINI-28）。
+
+        resolved=False = 迟到决议（条目已出表：运行结束/审批超时/已被决议），
+        不报错如实返回——决议方据此知道自己的决定没有生效。
+        """
+        with hubs_lock:
+            hub = hubs.get(run_id)
+        if hub is None:
+            raise HTTPException(status_code=404,
+                                detail=f"运行无待审批通道或已结束: {run_id}")
+        resolved = hub.resolve(key, decision.approved, decision.reason)
+        return {"run_id": run_id, "key": key, "resolved": resolved,
+                "approved": decision.approved}
 
     @app.get("/")
     def index():
