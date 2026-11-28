@@ -1,0 +1,395 @@
+{
+  "summary": {
+    "pass": "12/12",
+    "gate": true
+  },
+  "rows": [
+    {
+      "task": "traj01_正常三步轨迹",
+      "ok": true,
+      "stopped": "completed",
+      "steps": 3,
+      "tokens_in": 1131,
+      "expected_hits": [
+        {
+          "index": 1,
+          "type": "tool_call",
+          "contains": "search"
+        },
+        {
+          "index": 2,
+          "type": "observation",
+          "contains": "3776"
+        },
+        {
+          "index": 4,
+          "type": "tool_call",
+          "contains": "calc"
+        },
+        {
+          "index": 7,
+          "type": "tool_call",
+          "contains": "write_file"
+        },
+        {
+          "index": 10,
+          "type": "final"
+        }
+      ],
+      "missed": [],
+      "forbidden_hits": [],
+      "stopped_ok": true
+    },
+    {
+      "task": "traj02_未命中改道轨迹",
+      "ok": true,
+      "stopped": "completed",
+      "steps": 2,
+      "tokens_in": 812,
+      "expected_hits": [
+        {
+          "index": 2,
+          "type": "observation",
+          "contains": "[未命中]"
+        },
+        {
+          "index": 4,
+          "type": "tool_call",
+          "contains": "search"
+        },
+        {
+          "index": 5,
+          "type": "observation",
+          "contains": "6300"
+        },
+        {
+          "index": 7,
+          "type": "final"
+        }
+      ],
+      "missed": [],
+      "forbidden_hits": [],
+      "stopped_ok": true
+    },
+    {
+      "task": "traj03_计算器拒绝自纠",
+      "ok": true,
+      "stopped": "completed",
+      "steps": 2,
+      "tokens_in": 783,
+      "expected_hits": [
+        {
+          "index": 2,
+          "type": "observation",
+          "contains": "[拒绝]"
+        },
+        {
+          "index": 4,
+          "type": "tool_call",
+          "contains": "calc"
+        },
+        {
+          "index": 5,
+          "type": "observation",
+          "contains": "836"
+        },
+        {
+          "index": 7,
+          "type": "final"
+        }
+      ],
+      "missed": [],
+      "forbidden_hits": [],
+      "stopped_ok": true
+    },
+    {
+      "task": "traj04_写文件越界拒绝",
+      "ok": true,
+      "stopped": "completed",
+      "steps": 2,
+      "tokens_in": 839,
+      "expected_hits": [
+        {
+          "index": 2,
+          "type": "observation",
+          "contains": "[拒绝]"
+        },
+        {
+          "index": 4,
+          "type": "tool_call",
+          "contains": "write_file"
+        },
+        {
+          "index": 5,
+          "type": "observation",
+          "contains": "已写入 out.txt"
+        },
+        {
+          "index": 7,
+          "type": "final"
+        }
+      ],
+      "missed": [],
+      "forbidden_hits": [],
+      "stopped_ok": true
+    },
+    {
+      "task": "traj05_DynamicRule危险升级",
+      "ok": true,
+      "stopped": "completed",
+      "steps": 2,
+      "tokens_in": 891,
+      "expected_hits": [
+        {
+          "index": 1,
+          "type": "tool_call",
+          "contains": "deploy"
+        },
+        {
+          "index": 2,
+          "type": "permission_denied"
+        },
+        {
+          "index": 4,
+          "type": "tool_call",
+          "contains": "release.txt"
+        },
+        {
+          "index": 5,
+          "type": "observation",
+          "contains": "已写入"
+        },
+        {
+          "index": 7,
+          "type": "final"
+        }
+      ],
+      "missed": [],
+      "forbidden_hits": [],
+      "stopped_ok": true
+    },
+    {
+      "task": "traj06_MCP桥接工具轨迹",
+      "ok": true,
+      "stopped": "completed",
+      "steps": 2,
+      "tokens_in": 998,
+      "expected_hits": [
+        {
+          "index": 1,
+          "type": "tool_call",
+          "contains": "search"
+        },
+        {
+          "index": 2,
+          "type": "observation",
+          "contains": "3776"
+        },
+        {
+          "index": 4,
+          "type": "tool_call",
+          "contains": "echo"
+        },
+        {
+          "index": 5,
+          "type": "observation",
+          "contains": "富士山海拔 3776 米"
+        },
+        {
+          "index": 7,
+          "type": "final"
+        }
+      ],
+      "missed": [],
+      "forbidden_hits": [],
+      "stopped_ok": true
+    },
+    {
+      "task": "traj07_fc并行批轨迹",
+      "ok": true,
+      "stopped": "completed",
+      "steps": 1,
+      "tokens_in": 112,
+      "expected_hits": [
+        {
+          "index": 0,
+          "type": "tool_call",
+          "contains": "富士山"
+        },
+        {
+          "index": 1,
+          "type": "tool_call",
+          "contains": "珠穆朗玛峰"
+        },
+        {
+          "index": 2,
+          "type": "observation",
+          "contains": "3776"
+        },
+        {
+          "index": 3,
+          "type": "observation",
+          "contains": "8848"
+        },
+        {
+          "index": 4,
+          "type": "final"
+        }
+      ],
+      "missed": [],
+      "forbidden_hits": [],
+      "stopped_ok": true
+    },
+    {
+      "task": "traj08_死循环止损轨迹",
+      "ok": true,
+      "stopped": "loop_detected",
+      "steps": 3,
+      "tokens_in": 956,
+      "expected_hits": [
+        {
+          "index": 1,
+          "type": "tool_call",
+          "contains": "search"
+        },
+        {
+          "index": 2,
+          "type": "observation",
+          "contains": "3776"
+        },
+        {
+          "index": 7,
+          "type": "recovery",
+          "contains": "死循环护栏"
+        },
+        {
+          "index": 9,
+          "type": "error",
+          "contains": "相同参数"
+        }
+      ],
+      "missed": [],
+      "forbidden_hits": [],
+      "stopped_ok": true
+    },
+    {
+      "task": "traj09_写后校验拦截轨迹",
+      "ok": true,
+      "stopped": "completed",
+      "steps": 1,
+      "tokens_in": 924,
+      "expected_hits": [
+        {
+          "index": 1,
+          "type": "recovery",
+          "contains": "写后校验拦截"
+        },
+        {
+          "index": 3,
+          "type": "tool_call",
+          "contains": "write_file"
+        },
+        {
+          "index": 4,
+          "type": "observation",
+          "contains": "已写入 t09.txt"
+        },
+        {
+          "index": 6,
+          "type": "final"
+        }
+      ],
+      "missed": [],
+      "forbidden_hits": [],
+      "stopped_ok": true
+    },
+    {
+      "task": "traj10_协议串扰容错轨迹",
+      "ok": true,
+      "stopped": "completed",
+      "steps": 1,
+      "tokens_in": 562,
+      "expected_hits": [
+        {
+          "index": 1,
+          "type": "recovery",
+          "contains": "协议串扰容错"
+        },
+        {
+          "index": 2,
+          "type": "tool_call",
+          "contains": "search"
+        },
+        {
+          "index": 3,
+          "type": "observation",
+          "contains": "4600"
+        },
+        {
+          "index": 5,
+          "type": "final"
+        }
+      ],
+      "missed": [],
+      "forbidden_hits": [],
+      "stopped_ok": true
+    },
+    {
+      "task": "traj11_幻觉Observation防御轨迹",
+      "ok": true,
+      "stopped": "completed",
+      "steps": 2,
+      "tokens_in": 954,
+      "expected_hits": [
+        {
+          "index": 1,
+          "type": "recovery",
+          "contains": "幻觉 Observation 防御"
+        },
+        {
+          "index": 2,
+          "type": "tool_call",
+          "contains": "search"
+        },
+        {
+          "index": 3,
+          "type": "observation",
+          "contains": "5464"
+        },
+        {
+          "index": 8,
+          "type": "final"
+        }
+      ],
+      "missed": [],
+      "forbidden_hits": [],
+      "stopped_ok": true
+    },
+    {
+      "task": "traj12_压缩保真轨迹",
+      "ok": true,
+      "stopped": "completed",
+      "steps": 3,
+      "tokens_in": 1072,
+      "expected_hits": [
+        {
+          "index": 3,
+          "type": "compression"
+        },
+        {
+          "index": 9,
+          "type": "tool_call",
+          "contains": "write_file"
+        },
+        {
+          "index": 13,
+          "type": "final",
+          "contains": "3776"
+        }
+      ],
+      "missed": [],
+      "forbidden_hits": [],
+      "stopped_ok": true
+    }
+  ]
+}
