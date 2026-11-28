@@ -162,3 +162,10 @@
 - **后果**：8 个新测试（记录结构/outcome 全语义/归因有效性确定性证明/API 端点
   /404 契约/持久化存活），全量 203 绿；trace 归因顺带成为 API 层 status 语义
   修正（MINI-15）后的第二个"诚实账目"能力——耗时不撒谎，结局也不撒谎。
+
+## ADR-12 为什么 provider 韧性做成"两个可组合子"而不是一个带开关的大类（2026-11-28，MINI-22）
+
+- **背景**：面试高频追问"供应商挂了怎么办/限流怎么办"此前只有笔记没有实现；LLMProvider 协议只有 complete/stream 两个方法，Agent 主循环对网络层零感知——韧性加在哪一层是设计决策。
+- **决策**：错误分类（LLMError.retryable/status_code，OpenAICompatibleLLM 按状态码标注：429/5xx/网络错误/200 包 HTML 可重试，401/400/协议解析不可重试）+ 两个单职责组合子——`RetryingLLM`（同供应商指数退避，解决抖动）与 `FallbackLLM`（跨供应商切换，解决故障），推荐栈 `FallbackLLM(RetryingLLM(primary), RetryingLLM(fallback))`。切换可观测（switches 计数 + last_provider）。
+- **备选与放弃**：①塞进 OpenAICompatibleLLM 一个类里（重试/切换/退避参数堆一起，测试矩阵爆炸且无法给 MockLLM 复用）；②塞进 core.py 主循环（循环代码里已堆了护栏/预算/协议恢复，再叠网络韧性违反单职责，且 LLMProvider 抽象就白做了）；③tenacity 之类重试库——零依赖人设 + 错误分类语义必须贴 LLMError，库的装饰器模型接不上"哪些错误值得重试"的领域判断。
+- **后果**：13 项韧性测试（分类 5 + 重试 4 + 切换 4 + 组合栈端到端 1），全量 227 绿；诚实边界：FallbackLLM 的 stream 沿 primary 不切换（流式首块已发无法重来），complete 才有切换语义。

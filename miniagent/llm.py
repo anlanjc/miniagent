@@ -2,20 +2,37 @@
 
 MockLLM 用脚本化响应队列保证测试与 demo 的确定性；
 OpenAICompatibleLLM 走 OpenAI 兼容接口（DashScope 等），密钥只从环境变量读取。
+MINI-22：错误分类（status_code/retryable）+ 两个组合子（RetryingLLM 重试退避 /
+FallbackLLM 故障切换）——provider 层的可组合韧性，Agent 主循环零感知。
 """
 from __future__ import annotations
 
 import json
 import os
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Protocol
 
 import httpx
 
+# 可重试的 HTTP 状态（限流与网关临时故障；4xx 参数/鉴权类不可重试）
+_RETRYABLE_STATUS = {408, 429, 500, 502, 503, 504}
+
 
 class LLMError(RuntimeError):
-    """LLM 调用失败的统一异常（网络/配置/协议解析）。"""
+    """LLM 调用失败的统一异常（网络/配置/协议解析）。
+
+    MINI-22：status_code/retryable 供 RetryingLLM/FallbackLLM 分类——
+    retryable=None 表示未分类（自定义 provider 未标注），按可重试对待
+    （网络类错误是重试的主对象；确定不可重试的必须显式标 False）。
+    """
+
+    def __init__(self, message: str, *, status_code: int | None = None,
+                 retryable: bool | None = None):
+        super().__init__(message)
+        self.status_code = status_code
+        self.retryable = retryable
 
 
 @dataclass
@@ -142,12 +159,15 @@ class OpenAICompatibleLLM:
                 for c in msg.get("tool_calls") or []
             ]
         except (KeyError, IndexError, TypeError, json.JSONDecodeError) as e:
-            raise LLMError(f"响应协议不符合 OpenAI 格式: {data!r}") from e
+            # 协议解析失败（含 finish_reason=length 截断坏 JSON）是确定性输出
+            # 问题——重试同样的请求无收益，显式标不可重试
+            raise LLMError(f"响应协议不符合 OpenAI 格式: {data!r}",
+                           retryable=False) from e
         usage = data.get("usage") or {}
         if not isinstance(usage, dict):
             # MA-13（评审 3.0）：非 dict 真值（"usage": "n/a"/[1]/42）在两段 try
             # 之间裸抛 AttributeError——统一异常契约（docstring 承诺）的漏网口。
-            raise LLMError(f"响应 usage 字段非法: {usage!r}")
+            raise LLMError(f"响应 usage 字段非法: {usage!r}", retryable=False)
         try:
             tokens_in = int(usage.get("prompt_tokens") or 0)
             tokens_out = int(usage.get("completion_tokens") or 0)
@@ -170,13 +190,21 @@ class OpenAICompatibleLLM:
             )
             resp.raise_for_status()
         except httpx.HTTPStatusError as e:
-            raise LLMError(f"LLM 接口返回 {e.response.status_code}: {e.response.text[:200]}") from e
+            code = e.response.status_code
+            raise LLMError(
+                f"LLM 接口返回 {code}: {e.response.text[:200]}",
+                status_code=code,
+                retryable=code in _RETRYABLE_STATUS,
+            ) from e
         except httpx.HTTPError as e:
-            raise LLMError(f"LLM 网络错误: {e}") from e
+            # 网络层（连接/读写/超时）：可重试的主对象
+            raise LLMError(f"LLM 网络错误: {e}", retryable=True) from e
         try:
             data = resp.json()
         except ValueError as e:  # json.JSONDecodeError：200 + HTML/截断响应体
-            raise LLMError(f"LLM 返回了非 JSON 响应体: {resp.text[:200]!r}") from e
+            # 多为网关错误页/代理劫持形态（200 包着 HTML）——按可重试对待
+            raise LLMError(f"LLM 返回了非 JSON 响应体: {resp.text[:200]!r}",
+                           retryable=True) from e
         return self._parse(data)
 
     def stream(self, messages: list[dict]) -> Iterator[str]:
@@ -201,3 +229,71 @@ class OpenAICompatibleLLM:
                     continue
                 if delta.get("content"):
                     yield delta["content"]
+
+
+class RetryingLLM:
+    """重试组合子：对可重试错误做指数退避，非可重试错误立即上抛。
+
+    MINI-22。retryable 分类语义见 LLMError——None（未分类，自定义 provider）
+    按可重试对待；False（协议解析/鉴权/参数类）确定性失败，重试无收益直接抛。
+    推荐与 FallbackLLM 组合：FallbackLLM(RetryingLLM(primary), RetryingLLM(fallback))
+    ——重试解决抖动，切换解决供应商故障，两层各管一个时间尺度。
+    """
+
+    def __init__(self, provider: LLMProvider, max_attempts: int = 3,
+                 backoff_seconds: float = 0.5, backoff_factor: float = 2.0):
+        if max_attempts < 1:
+            raise ValueError(f"max_attempts 至少为 1: {max_attempts}")
+        self.provider = provider
+        self.max_attempts = max_attempts
+        self.backoff_seconds = backoff_seconds
+        self.backoff_factor = backoff_factor
+        self.attempts_used = 0   # 最近一次 complete 的实际尝试次数（观测用）
+
+    def complete(self, messages: list[dict], tools: list[dict] | None = None) -> LLMResponse:
+        last: LLMError | None = None
+        self.attempts_used = 0
+        for attempt in range(self.max_attempts):
+            self.attempts_used = attempt + 1
+            try:
+                return self.provider.complete(messages, tools)
+            except LLMError as e:
+                last = e
+                if e.retryable is False or attempt == self.max_attempts - 1:
+                    raise
+                time.sleep(self.backoff_seconds * (self.backoff_factor ** attempt))
+        raise last  # pragma: no cover — 循环内必 return 或 raise
+
+    def stream(self, messages: list[dict]) -> Iterator[str]:
+        return self.provider.stream(messages)
+
+
+class FallbackLLM:
+    """故障切换组合子：primary 失败后切换 fallback（不重试——重试是 RetryingLLM 的事）。
+
+    MINI-22。切换是可观测事件：switches 计数 + last_provider 记录当前生效
+    provider（评测/排障时回答"这次谁在回答"）。两层组合语义：
+    - 单 provider 抖动 → RetryingLLM 吸收（同供应商内退避）
+    - 供应商故障 → FallbackLLM 切换（跨供应商）
+    stream 沿 primary（流式场景不支持静默切换——首块已发给客户端后无法重来，
+    诚实边界：fallback 只保证 complete 语义）。
+    """
+
+    def __init__(self, primary: LLMProvider, fallback: LLMProvider):
+        self.primary = primary
+        self.fallback = fallback
+        self.switches = 0          # 累计切换次数（0 = primary 一直健康）
+        self.last_provider = "primary"
+
+    def complete(self, messages: list[dict], tools: list[dict] | None = None) -> LLMResponse:
+        try:
+            resp = self.primary.complete(messages, tools)
+            self.last_provider = "primary"
+            return resp
+        except LLMError:
+            self.switches += 1
+            self.last_provider = "fallback"
+            return self.fallback.complete(messages, tools)
+
+    def stream(self, messages: list[dict]) -> Iterator[str]:
+        return self.primary.stream(messages)
