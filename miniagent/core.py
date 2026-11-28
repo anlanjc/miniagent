@@ -420,13 +420,16 @@ class Agent:
         def _open_rec(step_no: int, compress_ms: float) -> None:
             nonlocal rec
             rec = {"step": step_no, "compress_ms": round(compress_ms, 2),
-                   "llm_ms": None, "tools_ms": None, "outcome": "in_flight"}
+                   "llm_ms": None, "tools_ms": None, "outcome": "in_flight",
+                   # MINI-29：步级 token 归因——LLM 主调用与压缩摘要两笔账分开记
+                   "tokens": {"llm_in": 0, "llm_out": 0, "comp_in": 0, "comp_out": 0}}
 
         def _close_rec(outcome: str) -> None:
             nonlocal rec
             if rec is None:
                 rec = {"step": step, "compress_ms": 0.0,
-                       "llm_ms": None, "tools_ms": None}
+                       "llm_ms": None, "tools_ms": None,
+                       "tokens": {"llm_in": 0, "llm_out": 0, "comp_in": 0, "comp_out": 0}}
             rec["outcome"] = outcome
             timings.append(rec)
             rec = None
@@ -466,6 +469,9 @@ class Agent:
                 # 覆盖压缩开销（否则压缩调用绕过熔断，真模型下成本失控）
                 tokens_in += comp.summary_tokens_in
                 tokens_out += comp.summary_tokens_out
+                # MINI-29：摘要开销同时记进本步 rec（与 LLM 主调用分开归因）
+                rec["tokens"]["comp_in"] += comp.summary_tokens_in
+                rec["tokens"]["comp_out"] += comp.summary_tokens_out
                 self._emit(events, "compression",
                            f"压缩 {comp.summarized_count} 条历史，"
                            f"{comp.before_tokens}→{comp.after_tokens} tokens，"
@@ -490,6 +496,9 @@ class Agent:
 
             tokens_in += resp.tokens_in
             tokens_out += resp.tokens_out
+            # MINI-29：主 LLM 调用的两笔账记进本步 rec（步级 token 归因）
+            rec["tokens"]["llm_in"] += resp.tokens_in
+            rec["tokens"]["llm_out"] += resp.tokens_out
 
             # ---- 规范化本步模型输出：final 或 一组工具请求 ----
             recovery_note: str | None = None

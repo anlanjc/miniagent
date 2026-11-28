@@ -101,7 +101,8 @@ async function renderTrace(runId) {
   const a = t.attribution;
   document.getElementById('trace-run-id').textContent = runId;
   document.getElementById('trace-summary').textContent =
-    `状态 ${t.status}（${t.stopped_reason}）· ${t.iterations} 次迭代 · 总耗时 ${a.total_ms}ms · bottleneck: ${a.bottleneck}`;
+    `状态 ${t.status}（${t.stopped_reason}）· ${t.iterations} 次迭代 · 总耗时 ${a.total_ms}ms · bottleneck: ${a.bottleneck}`
+    + (t.tokens ? ` · tokens LLM ${t.tokens.llm_in}/${t.tokens.llm_out} · 压缩 ${t.tokens.comp_in}/${t.tokens.comp_out}` : '');
   const bar = document.getElementById('trace-bar');
   bar.innerHTML = '';
   for (const [key, cls] of [['llm_pct', 'seg-llm'], ['tools_pct', 'seg-tools'], ['compress_pct', 'seg-compress']]) {

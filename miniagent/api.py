@@ -391,6 +391,13 @@ def create_app(
         def _sum(key: str) -> float:
             return round(sum(t.get(key) or 0.0 for t in timings), 2)
 
+        # MINI-29：步级 token 聚合——LLM 主调用 / 压缩摘要两笔账（与耗时归因同源）
+        def _tsum(key: str) -> int:
+            return sum((t.get("tokens") or {}).get(key) or 0 for t in timings)
+
+        tokens_summary = {"llm_in": _tsum("llm_in"), "llm_out": _tsum("llm_out"),
+                          "comp_in": _tsum("comp_in"), "comp_out": _tsum("comp_out")}
+
         llm_ms, tools_ms, compress_ms = _sum("llm_ms"), _sum("tools_ms"), _sum("compress_ms")
         total = round(llm_ms + tools_ms + compress_ms, 2)
         parts = {"llm": llm_ms, "tools": tools_ms, "compress": compress_ms}
@@ -411,6 +418,7 @@ def create_app(
             "run_id": run_id, "status": rec["status"],
             "steps": tokens.get("steps"), "stopped_reason": tokens.get("stopped_reason"),
             "iterations": len(timings), "attribution": attribution,
+            "tokens": tokens_summary,
             "timings": timings, "timeline": timeline,
         }
 
