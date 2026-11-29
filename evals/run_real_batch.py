@@ -1,4 +1,8 @@
-"""miniagent 真模型批量任务评测：30 个多步任务 × react 循环 × deepseek-v4-flash。
+"""miniagent 真模型批量任务评测：30 个多步任务 × react/fc 双模式 × deepseek-v4-flash。
+
+动机（MINI-35 改口，诚实口径）：**双模式受控对照**——同一任务集、同一护栏、
+同一判据下对照 react 文本协议与 fc 原生 tool_calls 两条执行路径的 pass@1/步数/
+延迟/tokens/协议恢复触发（原"验证串扰消失"的假设已被 ADR-9 的镜像修复吸收）。
 
 任务分层（每层一批）：
 - retrieve   检索（8）：语料库查询 + 写结果文件；含 3 个虚构条目（预训练里不存在，
@@ -13,13 +17,23 @@
 - max_steps=10 / loop_window=3 / 单条结果 1200 token 上限（原有）
 - 花费护栏：按保守单价（¥4/M in、¥12/M out）估算累计花费，超 ¥2 中止剩余任务
 
+产物路径按 --mode 严格隔离（MINI-35；审计 2：不隔离则 find_file 会捡到另一模式
+的残留文件造成假 PASS）：
+- react（缺省，习惯全不动）：real_batch_results.json / real_batch_report.md /
+  artifacts/real_batch/ / real_batch_smoke.json / 账本 .real_batch_ledger.json
+- fc（全后缀分离 + 账本新窗口）：real_fc_results.json / real_fc_report.md /
+  artifacts/real_fc_batch/ / real_fc_smoke_batch.json / .real_batch_ledger_fc.json
+  ——fc 全量 30 条 = **新账本窗口 ≤¥2，单独等用户明示批准后才跑**；本命令缺省
+  永不触碰 react 冻结产物
+
 运行（miniagent/ 目录下）：
-  .venv/Scripts/python.exe evals/run_real_batch.py --smoke   # 3 条冒烟（r1/c1/l1）
-  .venv/Scripts/python.exe evals/run_real_batch.py           # 全量 30 条
-  .venv/Scripts/python.exe evals/run_real_batch.py --report  # 只从 JSON 重生成报告
+  .venv/Scripts/python.exe evals/run_real_batch.py --smoke          # react 3 条冒烟
+  .venv/Scripts/python.exe evals/run_real_batch.py                  # react 全量 30 条
+  .venv/Scripts/python.exe evals/run_real_batch.py --report         # react 报告重生成
+  .venv/Scripts/python.exe evals/run_real_batch.py --mode fc --smoke  # fc 3 条冒烟
+  .venv/Scripts/python.exe evals/run_real_batch.py --mode fc        # fc 全量（现金项，先获批）
 
 key 读取 policy-compass/.env（LLM_API_KEY / LLM_API_BASE / LLM_MODEL），任何输出不回显 key。
-产物：evals/real_batch_results.json（逐任务明细）+ evals/real_batch_report.md（报告）。
 """
 from __future__ import annotations
 
@@ -50,6 +64,24 @@ LEDGER = EVALS / ".real_batch_ledger.json"
 RESULTS = EVALS / "real_batch_results.json"
 REPORT = EVALS / "real_batch_report.md"
 ARTIFACTS = EVALS / "artifacts" / "real_batch"
+
+
+def mode_paths(lane: str) -> dict:
+    """产物路径的 mode 隔离（MINI-35，审计 2 裁决）。
+
+    react：全部路径不动（冻结口径，含既有账本窗口）；fc：全后缀分离 + **账本
+    新窗口**（fc 花费与 react 窗口分开记账，≤¥2 现金护栏独立生效）。
+    """
+    if lane == "react":
+        return dict(lane="react", ledger=LEDGER, results=RESULTS, report=REPORT,
+                    artifacts=ARTIFACTS, smoke=EVALS / "real_batch_smoke.json")
+    if lane == "fc":
+        return dict(lane="fc", ledger=EVALS / ".real_batch_ledger_fc.json",
+                    results=EVALS / "real_fc_results.json",
+                    report=EVALS / "real_fc_report.md",
+                    artifacts=EVALS / "artifacts" / "real_fc_batch",
+                    smoke=EVALS / "real_fc_smoke_batch.json")
+    raise ValueError(f"未知 mode: {lane!r}（仅支持 'react' / 'fc'）")
 
 # --------------------------------------------------------------- 语料（6 真实 + 6 虚构）
 CORPUS = {
@@ -233,15 +265,15 @@ def load_llm_kwargs() -> dict:
     return dict(base_url=base, api_key=key, model=model)
 
 
-def load_ledger() -> dict:
-    if LEDGER.exists():
-        return json.loads(LEDGER.read_text(encoding="utf-8"))
+def load_ledger(path: Path = LEDGER) -> dict:
+    if path.exists():
+        return json.loads(path.read_text(encoding="utf-8"))
     return {"tokens_in": 0, "tokens_out": 0, "est_cost_yuan": 0.0,
             "price_assumption": f"¥{PRICE_IN}/M in, ¥{PRICE_OUT}/M out（保守上限）"}
 
 
-def save_ledger(ledger: dict) -> None:
-    LEDGER.write_text(json.dumps(ledger, ensure_ascii=False, indent=1), encoding="utf-8")
+def save_ledger(ledger: dict, path: Path = LEDGER) -> None:
+    path.write_text(json.dumps(ledger, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 def find_file(workdir: Path, name: str) -> Path | None:
@@ -313,8 +345,13 @@ def check_task(task: dict, res: dict, workdir: Path) -> tuple[bool, str]:
     return ok, ("; ".join(why) if not ok else "PASS")
 
 
-def attribute(res: dict) -> str:
-    """失败归因（基于 stopped_reason 与 error 事件；答案错误的细分看明细人工复核）。"""
+def attribute(res: dict, lane: str = "react") -> str:
+    """失败归因（基于 stopped_reason 与 error 事件；答案错误的细分看明细人工复核）。
+
+    lane 感知（MINI-35）：『FC JSON 串扰』是 react 模式专属失败模式（react 输出里
+    混入原生 function calling JSON）——fc 模式原生就是 tool_calls，不存在串扰，
+    该分支与"连续 3 次格式重试"文案不得出现在 fc 报告。
+    """
     if res["passed"]:
         return "-"
     sr = res["stopped_reason"]
@@ -326,8 +363,10 @@ def attribute(res: dict) -> str:
         return "token 预算熔断"
     if sr == "llm_error":
         errs = [e["payload"] for e in res["events"] if e["type"] == "error"]
-        thoughts = [e["payload"] for e in res["events"] if e["type"] == "thought"]
         if any("格式不合法" in e for e in errs):
+            if lane == "fc":
+                return "格式错（fc 响应无合法 tool_calls/final）"
+            thoughts = [e["payload"] for e in res["events"] if e["type"] == "thought"]
             if any('"tool_calls"' in t for t in thoughts):
                 return "格式错（FC JSON 串扰：react 模式输出 function calling 结构）"
             return "格式错（连续 3 次不合法）"
@@ -347,8 +386,11 @@ def attribute(res: dict) -> str:
     return "答案错误（数值/表述不符）"
 
 
-def run_tasks(ids: list[str], llm_kwargs: dict, note: str) -> list[dict]:
-    ledger = load_ledger()
+def run_tasks(ids: list[str], llm_kwargs: dict, note: str,
+              lane: str = "react", paths: dict | None = None) -> tuple[list[dict], str | None]:
+    """跑一批任务（lane 决定执行模式与产物/账本路径——MINI-35 产物隔离）。"""
+    paths = paths or mode_paths(lane)
+    ledger = load_ledger(paths["ledger"])
     rows: list[dict] = []
     aborted = None
     for task in TASKS:
@@ -357,10 +399,10 @@ def run_tasks(ids: list[str], llm_kwargs: dict, note: str) -> list[dict]:
         if ledger["est_cost_yuan"] >= CAP_YUAN:
             aborted = f"花费护栏触发：估算已达 ¥{ledger['est_cost_yuan']:.2f} ≥ ¥{CAP_YUAN}"
             break
-        workdir = ARTIFACTS / task["id"]
+        workdir = paths["artifacts"] / task["id"]
         workdir.mkdir(parents=True, exist_ok=True)
         llm = CountingLLM(OpenAICompatibleLLM(**llm_kwargs, client=CurlClient()))
-        cfg = AgentConfig(mode="react", guard=GuardConfig(max_total_tokens=TOKEN_BUDGET))
+        cfg = AgentConfig(mode=lane, guard=GuardConfig(max_total_tokens=TOKEN_BUDGET))
         agent = Agent(llm, build_tools(workdir), cfg)
         t0 = time.perf_counter()
         try:
@@ -375,7 +417,7 @@ def run_tasks(ids: list[str], llm_kwargs: dict, note: str) -> list[dict]:
         ledger["tokens_out"] += result.tokens_out if result else 0
         ledger["est_cost_yuan"] = round(
             ledger["tokens_in"] / 1e6 * PRICE_IN + ledger["tokens_out"] / 1e6 * PRICE_OUT, 4)
-        save_ledger(ledger)
+        save_ledger(ledger, paths["ledger"])
 
         if result is None:
             rows.append(dict(task=task, layer=task["layer"], stopped_reason="crash", final=None,
@@ -419,7 +461,28 @@ def pctl(vals: list[float], p: float) -> float:
     return s[k]
 
 
-def write_report(rows: list[dict], aborted: str | None, mode: str) -> None:
+def react_reference_row() -> str | None:
+    """fc 报告的双列对照参照行：从 react 冻结产物取数字（只读，绝不触碰）。"""
+    try:
+        data = json.loads(RESULTS.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    rows = data.get("rows") or []
+    if not rows:
+        return None
+    n = len(rows)
+    passed = sum(1 for r in rows if r["passed"])
+    steps = [r["steps"] for r in rows]
+    lat = [r["latency"] for r in rows]
+    tot = [r["tokens_in"] + r["tokens_out"] for r in rows]
+    rec = sum(r.get("recovery_count", 0) for r in rows)
+    return (f"| react（real，2026-11-29 复测口径，n={n}） | {passed}/{n} = {passed/n:.1%} "
+            f"| {sum(steps)/n:.2f} | {pctl(lat,50):.1f} | {pctl(tot,50):.0f} | {rec} |")
+
+
+def write_report(rows: list[dict], aborted: str | None, mode: str,
+                 lane: str = "react") -> None:
+    paths = mode_paths(lane)
     n = len(rows)
     passed = [r for r in rows if r["passed"]]
     layers = {}
@@ -430,19 +493,20 @@ def write_report(rows: list[dict], aborted: str | None, mode: str) -> None:
     tout = [r["tokens_out"] for r in rows]
     tot = [r["tokens_in"] + r["tokens_out"] for r in rows]
     steps = [r["steps"] for r in rows]
-    ledger = load_ledger()
+    ledger = load_ledger(paths["ledger"])
     fails = [r for r in rows if not r["passed"]]
 
     L = [
-        "# miniagent 真模型批量任务评测报告（30 任务 × react × deepseek-v4-flash）",
+        f"# miniagent 真模型批量任务评测报告（30 任务 × {lane} × deepseek-v4-flash）",
         "",
-        f"- 运行模式：{mode}；任务数：{n}（30 条全量见下；失败逐条归因附后）",
-        "- 模型：deepseek-v4-flash-0731 @ DashScope compatible-mode，react 模式，temperature 默认",
+        f"- 运行模式：{mode}（lane={lane}）；任务数：{n}（30 条全量见下；失败逐条归因附后）",
+        f"- 模型：deepseek-v4-flash-0731 @ DashScope compatible-mode，{lane} 模式，temperature 默认",
         "- 口径：**本报告全部数字来自真模型实际运行**；mock 条件对照数字在 eval_results.json，"
         "两者永不混用",
         "- 每任务护栏：max_total_tokens=24000（core.py 新增护栏）+ max_steps=10 + loop_window=3 "
         "+ 单条结果 1200 token 上限",
-        f"- 花费（保守上限价 ¥{PRICE_IN}/M in、¥{PRICE_OUT}/M out 估算）："
+        f"- 花费（保守上限价 ¥{PRICE_IN}/M in、¥{PRICE_OUT}/M out 估算，账本 "
+        f"{paths['ledger'].name}——{lane} 独立窗口）："
         f"tokens {ledger['tokens_in']}/in {ledger['tokens_out']}/out，"
         f"估 ¥{ledger['est_cost_yuan']:.2f}（上限 ¥{CAP_YUAN}，未超）",
     ]
@@ -465,18 +529,29 @@ def write_report(rows: list[dict], aborted: str | None, mode: str) -> None:
     for layer, rs in layers.items():
         p = sum(1 for r in rs if r["passed"])
         L.append(f"| {layer} | {len(rs)} | {p} | {p/len(rs):.1%} |")
+    if lane == "fc" and n == len(TASKS):
+        # 双模式受控对照（仅全量口径）：两列都是 real、各自独立窗口，永不混用
+        L += ["", "## 双模式对照（两列均为 real 口径，各自独立账本窗口）", "",
+              "| 模式（口径） | pass@1 | 平均步数 | 延迟 P50 s | tokens 总量 P50 | 协议恢复触发 |",
+              "|---|---|---|---|---|---|"]
+        L.append(react_reference_row()
+                 or "| react（real） | （react 产物缺失，未取参照） | — | — | — | — |")
+        L.append(f"| fc（real，{time.strftime('%Y-%m-%d')} 运行，n={n}） "
+                 f"| {len(passed)}/{n} = {len(passed)/n:.1%} | {sum(steps)/n:.2f} "
+                 f"| {pctl(lat,50):.1f} | {pctl(tot,50):.0f} "
+                 f"| {sum(r.get('recovery_count', 0) for r in rows)} |")
     L += ["", "## 失败归因", ""]
     if fails:
         L += ["| 任务 | 层 | 归因 | stopped_reason | 格式重试 | 工具轨迹 |", "|---|---|---|---|---|---|"]
         for r in fails:
             retries = max(0, r["llm_calls"] - r["steps"] - (1 if r["final"] else 0))
-            L.append(f"| {r['task']['id']} | {r.get('layer') or r['task']['layer']} | {attribute(r)} | {r['stopped_reason']} "
+            L.append(f"| {r['task']['id']} | {r.get('layer') or r['task']['layer']} | {attribute(r, lane)} | {r['stopped_reason']} "
                      f"| {retries} | {' > '.join(r['tool_calls']) or '无'} |")
         L += ["", "### 失败任务逐条明细", ""]
         for r in fails:
             L += [f"#### {r['task']['id']}（{r.get('layer') or r['task']['layer']}）",
                   f"- 任务：{r['task']['prompt']}",
-                  f"- 归因：{attribute(r)}；判据差异：{r['note']}",
+                  f"- 归因：{attribute(r, lane)}；判据差异：{r['note']}",
                   f"- 轨迹：{' > '.join(r['tool_calls']) or '无工具调用'}；"
                   f"steps={r['steps']} tokens={r['tokens_in']}/{r['tokens_out']}",
                   f"- final：{(r['final'] or '(无）')[:200]}", ""]
@@ -488,13 +563,18 @@ def write_report(rows: list[dict], aborted: str | None, mode: str) -> None:
     for r in rows:
         L.append(f"| {r['task']['id']} | {r.get('layer') or r['task']['layer']} | {'PASS' if r['passed'] else 'FAIL'} "
                  f"| {r['steps']} | {r['llm_calls']} | {r['tokens_in']}/{r['tokens_out']} "
-                 f"| {r['latency']:.1f} | {r['stopped_reason']} | {attribute(r)} |")
+                 f"| {r['latency']:.1f} | {r['stopped_reason']} | {attribute(r, lane)} |")
     L += ["", "## 方法说明", "",
           "- 任务集：检索 8 / 计算 8 / 多工具组合 7 / 易死循环 7；语料 6 条真实地理事实 + "
           "6 条**虚构条目**（青鸾湖/雾隐峰/星槎江/白泽湖/赤霄峰/澜山，名称与数字自造，"
           "预训练不可能见过）——虚构条目检索批专门防『凭参数记忆答题』。",
           "- 判定：检索/计算/组合批以**结果文件内容**为准（含预期数值子串，归一化逗号空格后匹配）；"
           "陷阱批以『completed + final 表述/文件内容』为准——优雅止损算过，触发死循环闸算失败。",
+          "- 已知边界：n=30 为小样本，单次运行；temperature 未显式设置（服务端默认）；"
+          "成本为保守估算而非账单值。",
+          ]
+    if lane == "react":
+        L += [
           "- 归因口径：loop_detected→死循环闸触发；max_steps→步数熔断；token_budget→预算熔断；"
           "llm_error+格式事件→格式错（thought 里含 FC JSON 结构时细分为『FC JSON 串扰』）；"
           "completed 但文件缺失且 final 声称已写入→幻觉写入；completed 但数值不符→答案错误。",
@@ -505,24 +585,39 @@ def write_report(rows: list[dict], aborted: str | None, mode: str) -> None:
           " artifacts/real_batch_2026-10-29/）。",
           "- 复现：`cd miniagent && .venv/Scripts/python.exe evals/run_real_batch.py`"
           "（key 在 policy-compass/.env，报告与 JSON 不含 key）。",
-          "- 已知边界：n=30 为小样本，单次运行；temperature 未显式设置（服务端默认）；"
-          "成本为保守估算而非账单值。",
-          ]
-    REPORT.write_text("\n".join(L), encoding="utf-8")
-    print(f"\n报告已写入 {REPORT}")
+        ]
+    else:
+        L += [
+          "- 归因口径：loop_detected→死循环闸触发；max_steps→步数熔断；token_budget→预算熔断；"
+          "llm_error+格式事件→格式错（fc 响应无合法 tool_calls/final——fc 原生即 tool_calls，"
+          "不存在 react 的『FC JSON 串扰』失败模式，本报告不使用该归因）；"
+          "completed 但文件缺失且 final 声称已写入→幻觉写入；completed 但数值不符→答案错误。",
+          "- 运行史（诚实口径）：fc 模式的产物/账本全后缀隔离（MINI-35），本报告不触碰 react"
+          " 冻结产物；fc 先行证据 = 严格协议真模型冒烟（evals/real_fc_smoke.json，逐轮配对"
+          " 零违例）；全量 30 条走独立账本窗口 .real_batch_ledger_fc.json（≤¥2 护栏独立生效）。",
+          "- 复现：`cd miniagent && .venv/Scripts/python.exe evals/run_real_batch.py --mode fc`"
+          "（key 在 policy-compass/.env，报告与 JSON 不含 key）。",
+        ]
+    paths["report"].write_text("\n".join(L), encoding="utf-8")
+    print(f"\n报告已写入 {paths['report']}")
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(prog="run_real_batch")
+    ap.add_argument("--mode", choices=["react", "fc"], default="react",
+                    help="执行模式（MINI-35：产物/账本按 mode 严格隔离；fc 全量 30 条"
+                         "= 新账本窗口 ≤¥2 现金项，须用户明示批准后才跑）")
     ap.add_argument("--smoke", action="store_true", help="只跑 3 条冒烟（r1/c1/l1）")
     ap.add_argument("--report", action="store_true", help="只从 JSON 重生成报告")
     ap.add_argument("--ids", help="只重跑指定任务（逗号分隔），结果按 id 合并进现有 JSON")
     ap.add_argument("--recheck", action="store_true",
                     help="不调 LLM：对已保存结果按当前金标离线重判（金标修正后用）")
     args = ap.parse_args()
+    lane = args.mode
+    paths = mode_paths(lane)
 
     if args.recheck:
-        data = json.loads(RESULTS.read_text(encoding="utf-8"))
+        data = json.loads(paths["results"].read_text(encoding="utf-8"))
         cur = {t["id"]: t for t in TASKS}
         changed = 0
         for r in data["rows"]:
@@ -530,19 +625,19 @@ def main() -> int:
                                        "loop_detected", "token_budget"):
                 continue  # 非正常完成的结果不重判
             task = cur.get(r["task"]["id"], r["task"])  # 用当前金标，而非运行时快照
-            ok, note2 = check_task(task, r, ARTIFACTS / r["task"]["id"])
+            ok, note2 = check_task(task, r, paths["artifacts"] / r["task"]["id"])
             if ok != r["passed"] or note2 != r.get("note"):
                 changed += 1
             r["task"] = task
             r["passed"], r["note"] = ok, note2
-        RESULTS.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        paths["results"].write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
         print(f"离线重判完成：{changed} 条结果发生变化")
-        write_report(data["rows"], data.get("aborted"), data.get("mode", "recheck"))
+        write_report(data["rows"], data.get("aborted"), data.get("mode", "recheck"), lane)
         return 0
 
     if args.report:
-        data = json.loads(RESULTS.read_text(encoding="utf-8"))
-        write_report(data["rows"], data.get("aborted"), data.get("mode", "report-only"))
+        data = json.loads(paths["results"].read_text(encoding="utf-8"))
+        write_report(data["rows"], data.get("aborted"), data.get("mode", "report-only"), lane)
         return 0
 
     llm_kwargs = load_llm_kwargs()
@@ -555,29 +650,31 @@ def main() -> int:
     else:
         ids = [t["id"] for t in TASKS]
         mode = "full(30)"
-    print(f"开始批量评测：{mode}，任务 {len(ids)} 条")
-    rows, aborted = run_tasks(ids, llm_kwargs, mode)
+    print(f"开始批量评测：{mode}（lane={lane}），任务 {len(ids)} 条；"
+          f"产物 {paths['results'].name} / 账本 {paths['ledger'].name}")
+    rows, aborted = run_tasks(ids, llm_kwargs, mode, lane=lane, paths=paths)
     if args.smoke:
-        (EVALS / "real_batch_smoke.json").write_text(
-            json.dumps({"mode": mode, "aborted": aborted, "rows": rows},
+        paths["smoke"].write_text(
+            json.dumps({"mode": mode, "lane": lane, "aborted": aborted, "rows": rows},
                        ensure_ascii=False, indent=1), encoding="utf-8")
         smoke_pass = sum(1 for r in rows if r["passed"])
-        print(f"\n冒烟结果：{smoke_pass}/{len(rows)} PASS（明细 real_batch_smoke.json）")
+        print(f"\n冒烟结果：{smoke_pass}/{len(rows)} PASS（明细 {paths['smoke'].name}）")
         return 0
 
-    # 全量 / 补跑：合并进现有结果（按任务 id 替换），再生成报告
+    # 全量 / 补跑：合并进现有结果（按任务 id 替换，只认本 mode 的结果文件），再生成报告
     prev_rows = []
-    if RESULTS.exists() and args.ids:
-        prev_rows = json.loads(RESULTS.read_text(encoding="utf-8"))["rows"]
+    if paths["results"].exists() and args.ids:
+        prev_rows = json.loads(paths["results"].read_text(encoding="utf-8"))["rows"]
         done = {r["task"]["id"] for r in rows}
         prev_rows = [r for r in prev_rows if r["task"]["id"] not in done]
         rows = prev_rows + rows
         order = {t["id"]: i for i, t in enumerate(TASKS)}
         rows.sort(key=lambda r: order.get(r["task"]["id"], 99))
         aborted = None
-    RESULTS.write_text(json.dumps({"mode": mode, "aborted": aborted, "rows": rows},
-                                  ensure_ascii=False, indent=1), encoding="utf-8")
-    write_report(rows, aborted, mode)
+    paths["results"].write_text(json.dumps({"mode": mode, "lane": lane,
+                                            "aborted": aborted, "rows": rows},
+                                           ensure_ascii=False, indent=1), encoding="utf-8")
+    write_report(rows, aborted, mode, lane)
     return 0
 
 
