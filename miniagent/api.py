@@ -81,11 +81,13 @@ class RunRecordStore:
         self._lock = threading.Lock()
         self._data: collections.OrderedDict[str, dict] = collections.OrderedDict()
 
-    def put(self, run_id: str, status: str, events: list, tokens: dict | None) -> None:
+    def put(self, run_id: str, status: str, events: list, tokens: dict | None,
+            task: str | None = None, mode: str | None = None) -> None:
         now = time.monotonic()
         with self._lock:
             self._data[run_id] = {
                 "status": status, "events": events, "tokens": tokens, "_ts": now,
+                "task": task, "mode": mode,
             }
             self._data.move_to_end(run_id)
             while len(self._data) > self._max:
@@ -117,14 +119,17 @@ class RunRecordStore:
             if rec["status"] != "running" and time.monotonic() - rec["_ts"] > self._ttl:
                 del self._data[run_id]
                 return None
-            return {"status": rec["status"], "events": rec["events"], "tokens": rec["tokens"]}
+            return {"status": rec["status"], "events": rec["events"],
+                    "tokens": rec["tokens"], "task": rec.get("task"),
+                    "mode": rec.get("mode")}
 
     def list_rows(self) -> list[dict]:
         """热条目元数据快照（MINI-36）：LRU 序（最近写在最前），只取 id/status。
 
         _ts 是 time.monotonic()——与档案层的 updated（time.time()，wall clock）
         不可比，快照不带时间戳，合并逻辑在 GET /runs 处"内存在前 + 库内排除重复"
-        （绝不跨册排序）。"""
+        （绝不跨册排序）。task/mode 为 MINI-41 增补。
+        """
         with self._lock:
             # 懒式 TTL 清扫顺手做：列表里不出现过期条目（running 豁免同 get 侧）
             now = time.monotonic()
@@ -132,7 +137,8 @@ class RunRecordStore:
                        if v["status"] != "running" and now - v["_ts"] > self._ttl]
             for k in expired:
                 del self._data[k]
-            return [{"run_id": rid, "status": v["status"]}
+            return [{"run_id": rid, "status": v["status"],
+                     "task": v.get("task"), "mode": v.get("mode")}
                     for rid, v in reversed(self._data.items())]
 
 
@@ -161,27 +167,39 @@ class RunArchive:
         self._conn.execute(
             "CREATE TABLE IF NOT EXISTS runs ("
             "run_id TEXT PRIMARY KEY, status TEXT, events TEXT, tokens TEXT,"
-            "updated REAL)"
+            "updated REAL, task TEXT, mode TEXT)"
         )
         self._conn.commit()
+        # MINI-41：旧 schema 幂等迁移——CREATE IF NOT EXISTS 对已存在的旧表
+        # （无 task/mode 列）静默跳过，ALTER ADD COLUMN 补列（旧行以 NULL 回填，
+        # get/list 如实返回 None）；列已存在时 OperationalError 吞掉 = 可重复执行
+        for col in ("task", "mode"):
+            try:
+                self._conn.execute(f"ALTER TABLE runs ADD COLUMN {col} TEXT")
+                self._conn.commit()
+            except sqlite3.OperationalError:
+                pass
         # 启动清扫：上次进程的在跑任务已随进程死去，改判 error（事件留痕可归因）
         cur = self._conn.execute("UPDATE runs SET status='error' WHERE status='running'")
         if cur.rowcount:
             self._conn.commit()
 
-    def put(self, run_id: str, status: str, events: list, tokens: dict | None) -> None:
+    def put(self, run_id: str, status: str, events: list, tokens: dict | None,
+            task: str | None = None, mode: str | None = None) -> None:
         row = (
             run_id, status,
             json.dumps(events, ensure_ascii=False, default=str),
             json.dumps(tokens, ensure_ascii=False) if tokens else None,
             time.time(),
+            task, mode,
         )
         with self._lock:
             self._conn.execute(
-                "INSERT INTO runs (run_id, status, events, tokens, updated) "
-                "VALUES (?, ?, ?, ?, ?) "
+                "INSERT INTO runs (run_id, status, events, tokens, updated, task, mode) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(run_id) DO UPDATE SET status=excluded.status, "
-                "events=excluded.events, tokens=excluded.tokens, updated=excluded.updated",
+                "events=excluded.events, tokens=excluded.tokens, updated=excluded.updated, "
+                "task=excluded.task, mode=excluded.mode",
                 row,
             )
             self._conn.execute(
@@ -194,32 +212,36 @@ class RunArchive:
     def get(self, run_id: str) -> dict | None:
         with self._lock:
             row = self._conn.execute(
-                "SELECT status, events, tokens FROM runs WHERE run_id=?", (run_id,)
+                "SELECT status, events, tokens, task, mode FROM runs WHERE run_id=?",
+                (run_id,),
             ).fetchone()
         if row is None:
             return None
-        status, events, tokens = row
+        status, events, tokens, task, mode = row
         try:
             events = json.loads(events or "[]")
             tokens = json.loads(tokens) if tokens else None
         except ValueError:
             events, tokens = [], None
-        return {"status": status, "events": events, "tokens": tokens}
+        return {"status": status, "events": events, "tokens": tokens,
+                "task": task, "mode": mode}
 
     def list_rows(self, limit: int = 50) -> list[dict]:
-        """历史列表（MINI-36）：SQL 只取 run_id/status/updated 三列元数据。
+        """历史列表（MINI-36）：SQL 只取 run_id/status/updated/task/mode 元数据列。
 
         events/tokens 的 JSON 体不进列表——列表页拉全量事件 = 每次查询拖全表
         JSON 的 payload 雷（审计 2 立项口径）；明细走 GET /runs/{id}。
         按 updated DESC（wall clock，与本库内行可比；跨册与内存 LRU 不可比）。
+        task/mode 为 MINI-41 增补（旧库旧行如实 None）。
         """
         with self._lock:
             rows = self._conn.execute(
-                "SELECT run_id, status, updated FROM runs "
+                "SELECT run_id, status, updated, task, mode FROM runs "
                 "ORDER BY updated DESC LIMIT ?",
                 (max(1, int(limit)),),
             ).fetchall()
-        return [{"run_id": r, "status": s, "updated": u} for r, s, u in rows]
+        return [{"run_id": r, "status": s, "updated": u, "task": t, "mode": m}
+                for r, s, u, t, m in rows]
 
     def close(self) -> None:
         with self._lock:
@@ -248,10 +270,11 @@ def create_app(
     archive = (RunArchive(record_db_path, record_archive_max_rows)
                if record_db_path else None)
 
-    def record_put(run_id: str, status: str, events: list, tokens: dict | None) -> None:
-        records.put(run_id, status, events, tokens)
+    def record_put(run_id: str, status: str, events: list, tokens: dict | None,
+                   task: str | None = None, mode: str | None = None) -> None:
+        records.put(run_id, status, events, tokens, task=task, mode=mode)
         if archive is not None:
-            archive.put(run_id, status, events, tokens)
+            archive.put(run_id, status, events, tokens, task=task, mode=mode)
 
     def record_get(run_id: str) -> dict | None:
         rec = records.get(run_id)
@@ -331,11 +354,12 @@ def create_app(
                     tokens_record["approvals"] = list(hub.log)
                 record_put(run_id, status,
                            [json.loads(e.to_json()) for e in result.events],
-                           tokens_record)
+                           tokens_record, task=req.task, mode=eff_config.mode)
                 _post("__done__", result)
             except Exception as e:  # noqa: BLE001 - 后台线程错误转 error 帧不崩连接
                 record_put(run_id, "error",
-                           [json.loads(e.to_json()) for e in events], None)
+                           [json.loads(e.to_json()) for e in events], None,
+                           task=req.task, mode=eff_config.mode)
                 _post("__error__", e)
             finally:
                 agent_slots.release()
@@ -354,7 +378,7 @@ def create_app(
             agent = Agent(llm, registry, eff_config, tracers=[tracer],
                           cancel_event=cancelled, gate=gate)
             # MA-10：运行开始即占位——GET /runs/{id} 在运行中即可读到 status=running
-            record_put(run_id, "running", [], None)
+            record_put(run_id, "running", [], None, task=req.task, mode=eff_config.mode)
             threading.Thread(target=worker, daemon=True, name=f"agent-{run_id}").start()
         except Exception as e:
             # MINI-2（评审4.0）：acquire 之后、worker 真正接管之前的任何失败
@@ -363,7 +387,7 @@ def create_app(
             # 泄漏累计 max_concurrent_agents 次后 /agent/run 永久 429，只能重启
             # 进程。worker 未启动（start 失败即未运行），此处 release 无双重归还。
             agent_slots.release()
-            record_put(run_id, "error", [], None)
+            record_put(run_id, "error", [], None, task=req.task, mode=eff_config.mode)
             raise HTTPException(
                 status_code=500,
                 detail=f"agent 运行启动失败（槽位已回收，run {run_id} 已记 error）: {e}",
@@ -479,6 +503,10 @@ def create_app(
                 if r["run_id"] not in seen:
                     merged.append({**r, "source": "archive"})
         merged = merged[:limit]
+        # MINI-41：列表页 task 截断（元数据口径——长任务文本不在列表页全文展示）
+        for r in merged:
+            if r.get("task"):
+                r["task"] = r["task"][:120]
         out = {"runs": merged, "count": len(merged), "limit": limit,
                "note": "热条目 LRU 序（monotonic，updated 缺席）；库内 updated DESC"
                        "（wall clock）；跨册时钟不可比，不排序合并"}
@@ -495,6 +523,12 @@ def create_app(
         if rec is None:
             raise HTTPException(status_code=404, detail=f"运行记录不存在或已过期: {run_id}")
         out = {"run_id": run_id, "status": rec["status"], "events": rec["events"]}
+        # MINI-41：任务上下文（task/生效 mode）随明细带出——"历史运行查得到"
+        # 还要查得出"哪次跑的什么"；旧库旧行如实缺席
+        if rec.get("task"):
+            out["task"] = rec["task"]
+        if rec.get("mode"):
+            out["mode"] = rec["mode"]
         if rec["tokens"]:
             out.update(rec["tokens"])
         return out

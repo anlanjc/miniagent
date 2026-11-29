@@ -695,6 +695,83 @@ def test_list_runs_without_archive_pure_memory(tmp_path):
     body = client.get("/runs").json()
     assert body["count"] == 1
     assert body["runs"][0]["source"] == "memory"
+
+
+# ---------- MINI-41：runs 记录带任务上下文（task/生效 mode 列，旧库幂等迁移） ----------
+
+def test_run_record_carries_task_and_effective_mode(tmp_path):
+    """GET /runs/{id} 带出 task 与生效 mode——"历史运行查得到"还要查得出
+    "哪次跑的什么"；显式 mode 覆盖服务端配置时记生效值。"""
+    db = tmp_path / "runs.db"
+    client, _ = _make_db_client([react_final("答")], db)
+    run_id = _final_run_id(client.post("/agent/run",
+                                       json={"task": "查询任务甲", "mode": "fc"}))
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["task"] == "查询任务甲"
+    assert body["mode"] == "fc"          # 请求显式覆盖 → 记生效 mode
+
+
+def test_run_record_defaults_to_server_mode(tmp_path):
+    """请求不带 mode → 记服务端配置的生效 mode（缺省 react）。"""
+    db = tmp_path / "runs.db"
+    client, _ = _make_db_client([react_final("答")], db)
+    run_id = _final_run_id(client.post("/agent/run", json={"task": "默认模式任务"}))
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["task"] == "默认模式任务" and body["mode"] == "react"
+
+
+def test_list_runs_includes_task_and_mode(tmp_path):
+    """GET /runs 列表行带 task/mode；长任务文本在列表页截断到 120 字符。"""
+    db = tmp_path / "runs.db"
+    client, _ = _make_db_client([react_final("答"), react_final("答二")], db)
+    long_task = "这是一个非常长的任务描述" * 15          # 165 字符
+    _final_run_id(client.post("/agent/run", json={"task": long_task}))
+    _final_run_id(client.post("/agent/run", json={"task": "短任务", "mode": "fc"}))
+    rows = client.get("/runs").json()["runs"]
+    by_len = [r for r in rows if r["task"] and len(r["task"]) > 100]
+    short = [r for r in rows if r["task"] == "短任务"]
+    assert by_len and len(by_len[0]["task"]) == 120     # 截断口径
+    assert short and short[0]["mode"] == "fc"
+
+
+def test_legacy_schema_migrated_on_open(tmp_path):
+    """旧 schema 库（无 task/mode 列）打开时幂等迁移：旧行 get/list 如实
+    task=None，新写入行正常带 task——迁移非破坏、可重复执行。"""
+    import sqlite3 as _sq
+
+
+    db = tmp_path / "legacy.db"
+    conn = _sq.connect(str(db))
+    conn.execute("CREATE TABLE runs (run_id TEXT PRIMARY KEY, status TEXT, "
+                 "events TEXT, tokens TEXT, updated REAL)")
+    conn.execute("INSERT INTO runs VALUES ('old-run', 'completed', '[]', NULL, 1.0)")
+    conn.commit()
+    conn.close()
+
+    client, _ = _make_db_client([react_final("答")], db)   # 打开即迁移
+    detail = client.get("/runs/old-run").json()
+    assert detail["status"] == "completed" and "task" not in detail   # 旧行如实缺席
+    rows = client.get("/runs").json()["runs"]
+    assert any(r["run_id"] == "old-run" for r in rows)
+
+    new_id = _final_run_id(client.post("/agent/run", json={"task": "迁移后新任务"}))
+    body = client.get(f"/runs/{new_id}").json()
+    assert body["task"] == "迁移后新任务" and body["mode"] == "react"
+
+
+def test_pure_memory_record_carries_task(tmp_path):
+    """无 SQLite（纯内存）：task/mode 同样随记录带出——零配置行为一致。"""
+
+    @tool
+    def add(a: int, b: int) -> str:
+        """两数相加"""
+        return str(a + b)
+
+    client = TestClient(create_app(MockLLM([react_final("答")]), ToolRegistry([add]),
+                                   AgentConfig(mode="react")))
+    run_id = _final_run_id(client.post("/agent/run", json={"task": "内存任务"}))
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["task"] == "内存任务" and body["mode"] == "react"
     assert "archive_max_rows" not in body
 
 
