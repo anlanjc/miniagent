@@ -8,6 +8,11 @@ GET  /runs/{id}  → 该次运行的完整事件与 token 账目（含 status: r
                    记账从 gen 移到 worker，错误与断连运行的记录不再丢失）。
                    MINI-15：create_app(record_db_path=...) 启用 SQLite 写穿透后，
                    重启进程仍可查（内存 LRU+TTL 语义不变，查不到回库读取）。
+GET  /runs       → 历史运行列表（MINI-36）：内存热条目在前（LRU 序）+ 库内排除
+                   已有 id 按 updated DESC——跨册时钟不可比（monotonic vs
+                   time.time），绝不排序合并；limit 缺省 50 上限 200，明细走
+                   /runs/{id}；重启后库内条目仍在列表里（FIFO 上限内，持久化
+                   ≠ 无限留存）。
 GET/POST /runs/{id}/approvals[/{key}] → 异步人工审批（MINI-28）：危险工具执行前
                    经 ApprovalHub 挂起（SSE approval 帧 + GET 可查未决清单），
                    POST {approved, reason} 决议后放行/拒绝（拒绝理由回灌模型可改道）。
@@ -114,15 +119,32 @@ class RunRecordStore:
                 return None
             return {"status": rec["status"], "events": rec["events"], "tokens": rec["tokens"]}
 
+    def list_rows(self) -> list[dict]:
+        """热条目元数据快照（MINI-36）：LRU 序（最近写在最前），只取 id/status。
+
+        _ts 是 time.monotonic()——与档案层的 updated（time.time()，wall clock）
+        不可比，快照不带时间戳，合并逻辑在 GET /runs 处"内存在前 + 库内排除重复"
+        （绝不跨册排序）。"""
+        with self._lock:
+            # 懒式 TTL 清扫顺手做：列表里不出现过期条目（running 豁免同 get 侧）
+            now = time.monotonic()
+            expired = [k for k, v in self._data.items()
+                       if v["status"] != "running" and now - v["_ts"] > self._ttl]
+            for k in expired:
+                del self._data[k]
+            return [{"run_id": rid, "status": v["status"]}
+                    for rid, v in reversed(self._data.items())]
+
 
 class RunArchive:
     """运行记录的 SQLite 落盘层（MINI-15 / TAKEOVER N2：runs 持久化）。
 
     内存 RunRecordStore 的语义（LRU+TTL、running 豁免）不动——本层只负责
-    "重启后 GET /runs 仍可读"：worker 写记录时写穿透落库，内存查不到时回库
-    读取并回填热缓存。状态持久化是 Harness 的份内事（腾讯 Agent Harness 岗
-    JD 原文关键词），也是 checkpoint（单 run 续跑）之外 run 册子的对偶能力：
-    checkpoint 管"任务从哪一步继续"，这里管"历史运行查得到"。
+    "重启后 GET /runs/{id} 与 GET /runs 历史列表仍可读"（MINI-36 补列表端点）：
+    worker 写记录时写穿透落库，内存查不到时回库读取并回填热缓存。状态持久化
+    是 Harness 的份内事（腾讯 Agent Harness 岗 JD 原文关键词），也是 checkpoint
+    （单 run 续跑）之外 run 册子的对偶能力：checkpoint 管"任务从哪一步继续"，
+    这里管"历史运行查得到"。
 
     诚实边界：
     - 重启时 status="running" 的库内记录统一清为 status="error"——重启即中断，
@@ -183,6 +205,21 @@ class RunArchive:
         except ValueError:
             events, tokens = [], None
         return {"status": status, "events": events, "tokens": tokens}
+
+    def list_rows(self, limit: int = 50) -> list[dict]:
+        """历史列表（MINI-36）：SQL 只取 run_id/status/updated 三列元数据。
+
+        events/tokens 的 JSON 体不进列表——列表页拉全量事件 = 每次查询拖全表
+        JSON 的 payload 雷（审计 2 立项口径）；明细走 GET /runs/{id}。
+        按 updated DESC（wall clock，与本库内行可比；跨册与内存 LRU 不可比）。
+        """
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT run_id, status, updated FROM runs "
+                "ORDER BY updated DESC LIMIT ?",
+                (max(1, int(limit)),),
+            ).fetchall()
+        return [{"run_id": r, "status": s, "updated": u} for r, s, u in rows]
 
     def close(self) -> None:
         with self._lock:
@@ -421,6 +458,34 @@ def create_app(
             "tokens": tokens_summary,
             "timings": timings, "timeline": timeline,
         }
+
+    @app.get("/runs")
+    def list_runs(limit: int = 50):
+        """历史运行列表（MINI-36，兑现模块 docstring 既有承诺）。
+
+        合并语义：内存热条目按 LRU 序在前（最近写最先）+ 库内排除内存已有 id
+        按 updated DESC。**绝不跨册排序**：内存 _ts 是 time.monotonic()（不可跨
+        进程的相对时钟），库内 updated 是 time.time()（wall clock）——两者数值
+        不可比。正确性论证：record_put 每笔都同时写两册，库内独有的行必然比全部
+        热条目更旧（热侧被 TTL/FIFO 淘汰的行），故"热在前 + 库内排除重复"即
+        正确的近因序，无需统一时钟。
+        """
+        limit = max(1, min(int(limit), 200))
+        hot = records.list_rows()
+        seen = {r["run_id"] for r in hot}
+        merged = [{**r, "source": "memory", "updated": None} for r in hot]
+        if archive is not None:
+            for r in archive.list_rows(limit):
+                if r["run_id"] not in seen:
+                    merged.append({**r, "source": "archive"})
+        merged = merged[:limit]
+        out = {"runs": merged, "count": len(merged), "limit": limit,
+               "note": "热条目 LRU 序（monotonic，updated 缺席）；库内 updated DESC"
+                       "（wall clock）；跨册时钟不可比，不排序合并"}
+        if archive is not None:
+            # FIFO 上限语义如实出现在响应：持久化 ≠ 无限留存
+            out["archive_max_rows"] = record_archive_max_rows
+        return out
 
     @app.get("/runs/{run_id}")
     def get_run(run_id: str):

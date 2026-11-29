@@ -611,6 +611,93 @@ def test_archive_fifo_prune(tmp_path):
     arch.close()
 
 
+# ---------- MINI-36：GET /runs 历史列表（内存 LRU 在前 + 库内排除重复，绝不跨册排序） ----------
+
+def test_list_runs_includes_archive_rows_after_restart(tmp_path):
+    """重启后 GET /runs 列出库内条目（兑现 api 模块 docstring 既有承诺）；带
+    archive_max_rows（FIFO 上限语义如实出现在响应：持久化 ≠ 无限留存）。"""
+    db = tmp_path / "runs.db"
+    client1, _ = _make_db_client([react_final("一"), react_final("二")], db)
+    id1 = _final_run_id(client1.post("/agent/run", json={"task": "t1"}))
+    id2 = _final_run_id(client1.post("/agent/run", json={"task": "t2"}))
+
+    client2, _ = _make_db_client([], db)   # "重启"
+    body = client2.get("/runs").json()
+    got = {r["run_id"]: r for r in body["runs"]}
+    assert {id1, id2} <= set(got)
+    assert all(r["source"] == "archive" and r["updated"] is not None
+               for r in (got[id1], got[id2]))
+    assert body["archive_max_rows"] >= 1
+
+
+def test_list_runs_memory_rows_first_and_dedup(tmp_path):
+    """同进程：热条目 LRU 序在前（最近写最先，updated=None 诚实缺席），库内
+    重复 id 不二次出现；无 archive_max_rows 之外的多余档案行。"""
+    db = tmp_path / "runs.db"
+    client, _ = _make_db_client([react_final("一"), react_final("二")], db)
+    id1 = _final_run_id(client.post("/agent/run", json={"task": "t1"}))
+    id2 = _final_run_id(client.post("/agent/run", json={"task": "t2"}))
+
+    body = client.get("/runs").json()
+    ids = [r["run_id"] for r in body["runs"]]
+    assert ids[0] == id2 and id1 in ids          # LRU 序：后写的在前
+    assert all(r["source"] == "memory" for r in body["runs"])   # 库内重复全排除
+    assert all(r["updated"] is None for r in body["runs"])
+
+
+def test_list_runs_fifo_evicted_row_absent(tmp_path):
+    """档案 FIFO 淘汰的最旧行不出现在重启后的列表里（列表如实反映留存边界）。"""
+    db = tmp_path / "runs.db"
+
+    @tool
+    def add(a: int, b: int) -> str:
+        """两数相加"""
+        return str(a + b)
+
+    script = [react_final(f"答{i}") for i in range(4)]
+    app = create_app(MockLLM(script), ToolRegistry([add]), AgentConfig(mode="react"),
+                     record_db_path=str(db), record_archive_max_rows=3)
+    client = TestClient(app)
+    ids = [_final_run_id(client.post("/agent/run", json={"task": f"t{i}"})) for i in range(4)]
+
+    client2 = TestClient(create_app(MockLLM([]), ToolRegistry([add]),
+                                    AgentConfig(mode="react"), record_db_path=str(db)))
+    got = {r["run_id"] for r in client2.get("/runs?limit=50").json()["runs"]}
+    assert ids[0] not in got                     # 最旧者被 FIFO 淘汰
+    assert {ids[1], ids[2], ids[3]} <= got
+
+
+def test_list_runs_limit_bounds(tmp_path):
+    """limit 边界：缺省 50、上限 200、下限 1（0/负数不产生空除或无界查询）。"""
+    db = tmp_path / "runs.db"
+    client, _ = _make_db_client([react_final("一"), react_final("二")], db)
+    client.post("/agent/run", json={"task": "t1"})
+    client.post("/agent/run", json={"task": "t2"})
+    assert client.get("/runs").json()["limit"] == 50
+    r = client.get("/runs?limit=1").json()
+    assert r["count"] == 1 and r["limit"] == 1
+    assert client.get("/runs?limit=9999").json()["limit"] == 200
+    assert client.get("/runs?limit=0").json()["limit"] == 1
+
+
+def test_list_runs_without_archive_pure_memory(tmp_path):
+    """未启用 SQLite（record_db_path 缺省 None）：列表纯内存，无 archive 字段——
+    零配置行为与历史一致。"""
+
+    @tool
+    def add(a: int, b: int) -> str:
+        """两数相加"""
+        return str(a + b)
+
+    client = TestClient(create_app(MockLLM([react_final("答")]), ToolRegistry([add]),
+                                   AgentConfig(mode="react")))
+    client.post("/agent/run", json={"task": "t"})
+    body = client.get("/runs").json()
+    assert body["count"] == 1
+    assert body["runs"][0]["source"] == "memory"
+    assert "archive_max_rows" not in body
+
+
 def test_disconnect_cancellation_stops_worker_before_next_llm_call():
     """TAKEOVER N2 断连取消端到端：客户端断开 → 协作式取消标志置位 → worker
     在下一次 LLM 调用入口止损（LLMError）→ status=error 且 LLM 实际只被调用
