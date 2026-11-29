@@ -1,0 +1,107 @@
+{
+ "rows": [
+  {
+   "task": "单工具",
+   "stopped_reason": "completed",
+   "final": "已完成：1895 + 1895 = 3790，结果已写入 `fc1.txt`，内容为 `result=3790`。",
+   "steps": 2,
+   "tokens_in": 1763,
+   "tokens_out": 172,
+   "latency": 4.7,
+   "llm_calls": 3,
+   "pair_violations": [],
+   "events": [
+    {
+     "type": "tool_call",
+     "payload": "calc {\"expression\": \"1895+1895\"}",
+     "step": 0
+    },
+    {
+     "type": "observation",
+     "payload": "3790",
+     "step": 0
+    },
+    {
+     "type": "tool_call",
+     "payload": "write_file {\"path\": \"fc1.txt\", \"content\": \"result=3790\"}",
+     "step": 1
+    },
+    {
+     "type": "observation",
+     "payload": "已写入 11 字符到 fc1.txt",
+     "step": 1
+    },
+    {
+     "type": "final",
+     "payload": "已完成：1895 + 1895 = 3790，结果已写入 `fc1.txt`，内容为 `result=3790`。",
+     "step": 2
+    }
+   ],
+   "workdir": "D:\\1\\1\\1Tasks\\zcode\\shixiproj\\miniagent\\evals\\artifacts\\real_fc_smoke\\t1"
+  },
+  {
+   "task": "多工具组合",
+   "stopped_reason": "completed",
+   "final": "已完成。已检索两条事实并各写一行存入 fc2.txt：\n\n- 珠穆朗玛峰海拔 8848 米\n- 青鸾湖面积约 3200 平方公里",
+   "steps": 2,
+   "tokens_in": 1909,
+   "tokens_out": 251,
+   "latency": 5.1,
+   "llm_calls": 3,
+   "pair_violations": [],
+   "events": [
+    {
+     "type": "tool_call",
+     "payload": "search {\"query\": \"珠穆朗玛峰\"}",
+     "step": 0
+    },
+    {
+     "type": "observation",
+     "payload": "珠穆朗玛峰海拔 8848 米",
+     "step": 0
+    },
+    {
+     "type": "tool_call",
+     "payload": "search {\"query\": \"青鸾湖\"}",
+     "step": 0
+    },
+    {
+     "type": "observation",
+     "payload": "青鸾湖面积约 3200 平方公里",
+     "step": 0
+    },
+    {
+     "type": "tool_call",
+     "payload": "write_file {\"path\": \"fc2.txt\", \"content\": \"珠穆朗玛峰海拔 8848 米\\n青鸾湖面积约 3200 平方公里\"}",
+     "step": 1
+    },
+    {
+     "type": "observation",
+     "payload": "已写入 31 字符到 fc2.txt",
+     "step": 1
+    },
+    {
+     "type": "final",
+     "payload": "已完成。已检索两条事实并各写一行存入 fc2.txt：\n\n- 珠穆朗玛峰海拔 8848 米\n- 青鸾湖面积约 3200 平方公里",
+     "step": 2
+    }
+   ],
+   "workdir": "D:\\1\\1\\1Tasks\\zcode\\shixiproj\\miniagent\\evals\\artifacts\\real_fc_smoke\\t2"
+  }
+ ],
+ "checks": [
+  {
+   "name": "fc1 内容含 result=3790",
+   "ok": true
+  },
+  {
+   "name": "fc2 含珠峰 8848",
+   "ok": true
+  },
+  {
+   "name": "fc2 含虚构青鸾湖 3200（防参数记忆）",
+   "ok": true
+  }
+ ],
+ "pass_all": true
+}

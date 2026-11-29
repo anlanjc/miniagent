@@ -189,12 +189,22 @@ Agent 通过 `remember` / `recall` 两个工具获得跨会话记忆（接入同
 
 **异步人工审批（MINI-27/28，挂起-决议-恢复）**：confirmer 缝的异步实现——`ApprovalHub.confirm` 在工具执行线程内挂起，POST `/runs/{id}/approvals/{key}` 决议后放行/拒绝；三种唤醒源（决议 > 取消 > 超时默认拒绝）全留痕 hub 审计，迟到决议如实丢弃。拒绝不是终止：理由经 `permission_denied` 回灌，模型改道安全工具收尾。**ToolGate.check 二态签名不动、Agent 主循环零改动**——服务层 `create_app(approval_timeout=...)` 一参接入（SSE approval 帧 + 控制台批准/拒绝按钮）。零网络演示：`python examples/demo_approval.py`（无通道拒绝 / 批准执行 / 拒绝改道三场景）。设计论证见 `docs/approval_adr.md` 与 ADR-13。
 
-## 真模型冒烟结果（deepseek-v4-flash，2026-10-28）
+## 真模型结果（deepseek-v4-flash @ DashScope compatible-mode）
 
-真实 DashScope 兼容端点跑通 react 循环（real_smoke.py）：protocol 兼容 ✓、工具往返 ✓、
-富士山换算答案正确（12388.3 英尺）。有趣的观察：真模型一步直接心算正确未调计算器——
-**协议兼容性与工具调用质量的冒烟通过**；更复杂任务的真模型评测数字待补（评测框架不动，
-换 provider 即跑）。
+- **30 任务批量评测（react，2026-11-29 复测口径）**：pass@1 **30/30 = 100%**，
+  **一次通过**（无补跑无重判）；平均 3.80 步 / P50 延迟 11.4s / tokens P50 2,484；
+  协议恢复仅触发 1 次。语料含 6 条虚构条目（青鸾湖/雾隐峰/星槎江等，名称与数字
+  自造）专门防"凭参数记忆答题"。逐任务明细与失败归因见 `evals/real_batch_report.md`
+  （mock 与 real 数字永不混用）。
+- **fc 严格协议真模型冒烟（2026-11-29）**：真模型走 fc 模式原生 tool_calls 往返，
+  严格 role:"tool"/tool_call_id 配对校验**逐轮零违例**；虚构条目检索+写文件全对
+  （`evals/real_fc_smoke.py`；模型尝试绝对路径与 `..` 逃逸均被 resolve_under 拒绝
+  ——护栏留证）。
+- **首轮史（2026-10-29 冻结口径）**：30/30，但有 c7/m5 传输超时补跑、c2/l1 金标
+  自错离线重判；2026-11-29 在 MINI-14~31 全部落地（新增 7 个模块）后复测一次干净
+  扫过——**复测即回归证据**。
+- 花费：账本窗口制（保守上限价 ¥4/M in、¥12/M out 估算），复测窗口 ¥0.76（上限
+  ¥2 未超）；key 在 policy-compass/.env，报告与 JSON 不含 key。
 
 ## Supervisor 多 Agent 拓扑（原创）
 

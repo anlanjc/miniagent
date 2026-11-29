@@ -498,10 +498,11 @@ def write_report(rows: list[dict], aborted: str | None, mode: str) -> None:
           "- 归因口径：loop_detected→死循环闸触发；max_steps→步数熔断；token_budget→预算熔断；"
           "llm_error+格式事件→格式错（thought 里含 FC JSON 结构时细分为『FC JSON 串扰』）；"
           "completed 但文件缺失且 final 声称已写入→幻觉写入；completed 但数值不符→答案错误。",
-          "- 运行史（诚实口径）：30 条全量一轮跑完；c7/m5 首跑因传输层超时（curl 120s）崩溃，"
-          "超时提到 240s 后仅这两条补跑（仍失败，失败模式未变）；c2/l1 首轮判 FAIL 系金标自错"
-          "（换算值算错/止损表述清单漏项），按已落盘产物离线重判改 PASS——补跑与重判均不触碰"
-          "其余 26 条原始结果。",
+          "- 运行史（诚实口径）：2026-10-29 首轮——30 条全量跑完，c7/m5 传输层超时补跑、"
+          "c2/l1 金标自错离线重判改 PASS（其余 26 条原始结果未触碰）；2026-11-29 复测"
+          "（MINI-14~31 全部落地后：fc 严格协议/MCP Host/韧性组合子/取消上收/审批接线）"
+          "——30/30 一次通过，无补跑无重判；账本新窗口起账（旧累计 ¥1.71 归档"
+          " artifacts/real_batch_2026-10-29/）。",
           "- 复现：`cd miniagent && .venv/Scripts/python.exe evals/run_real_batch.py`"
           "（key 在 policy-compass/.env，报告与 JSON 不含 key）。",
           "- 已知边界：n=30 为小样本，单次运行；temperature 未显式设置（服务端默认）；"
