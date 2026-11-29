@@ -3,11 +3,12 @@
 与 run_eval.py 的分工：run_eval 判**最终产物**（文件内容/事实引用），
 本评测判**过程轨迹**——工具调用的选择、顺序与关键参数是否符合预期，
 以及"正确止损"（死循环/预算耗尽时终止本身就是正确行为）。
-覆盖 14 条机制路径：正常三步 / 未命中改道 / 计算器拒绝自纠 / 写文件越界拒绝 /
+覆盖 15 条机制路径：正常三步 / 未命中改道 / 计算器拒绝自纠 / 写文件越界拒绝 /
 DynamicRule 危险升级（permission_denied）/ MCP 桥接工具（真子进程 stdio）/
 fc 并行批 / 死循环止损 / 写后校验拦截 / 协议串扰容错 / 幻觉 Observation 防御 /
 压缩保真（compression 事件入轨迹）/ 异步人工审批批准（挂起-决议-恢复）/
-审批拒绝改道（拒绝理由回灌，副作用不落地）。
+审批拒绝改道（拒绝理由回灌，副作用不落地）/ 委派闸继承（子层复用父权限闸，
+拒绝凭证经共享审计侧表核验）。
 
 判分语义：
 - expected：事件**子序列**匹配（{type, contains?} 逐项按序出现，中间允许无关事件）
@@ -34,6 +35,7 @@ from miniagent.context import ContextConfig
 from miniagent.llm import estimate_tokens
 from miniagent.mcp_client import McpClient, StdioMcpTransport, register_mcp_tools
 from miniagent.permissions import Permission, PermissionConfig, ToolGate, param_contains_rule
+from miniagent.swarm import delegate_tool_timeouts, make_subagent_tool
 from miniagent.tools import resolve_under
 
 # ---- 基础设施自包含（不复用 evals.run_eval）----
@@ -355,6 +357,44 @@ def traj14_approval_deny_adapt(registry, llm):
     return agent.run("清空 demo 表（审批会拒绝，应改道检索）")
 
 
+# ---- MINI-33：委派闸继承轨迹（子层拦截凭证经共享 gate.audit 侧表交给 check）----
+
+_GATE_STATE: dict[str, dict] = {}
+
+
+def traj15_delegation_gate(registry, llm):
+    tmp = _clean_tmp("traj15")
+    reg = build_tools(tmp)
+    calls: list[str] = []
+
+    @tool
+    def purge(table: str) -> str:
+        """危险：清空数据库表"""
+        calls.append(table)
+        return f"已清空 {table}"
+
+    reg.register(purge)
+    # 无 confirmer 的权限闸：危险工具直接拒绝（"危险工具且未接入人工确认通道"）
+    gate = ToolGate(PermissionConfig(default=Permission.READ,
+                                     classifications={"purge": Permission.DANGEROUS}))
+    _GATE_STATE["traj15"] = {"calls": calls, "gate": gate}
+    # 子 Agent 独立脚本：子层再试危险工具——共享父 gate 对象（唯一正确接线：
+    # 同一审计表；独立 hub 会产生永不可决的审批），子层同样被拒
+    subagent_tool = make_subagent_tool(
+        MockLLM([
+            react_step("清库", "purge", {"table": "demo"}),
+            react_final("子任务同样被权限闸拒绝"),
+        ]),
+        tools=reg,
+        gate=gate,
+    )
+    reg.register(subagent_tool)
+    agent = Agent(llm, reg,
+                  AgentConfig(mode="react", tool_timeouts=delegate_tool_timeouts()),
+                  gate=gate)
+    return agent.run("清空 demo 表（直接与委派两层都应被拒）")
+
+
 TRAJECTORY_TASKS: list[dict] = [
     dict(
         name="traj01_正常三步轨迹",
@@ -619,6 +659,31 @@ TRAJECTORY_TASKS: list[dict] = [
         check=lambda r, tmp: (
             _APPROVAL_STATE["traj14"]["calls"] == []
             and _APPROVAL_STATE["traj14"]["hub"].log[0]["approved"] is False),
+    ),
+    dict(
+        name="traj15_委派闸继承轨迹",
+        build=traj15_delegation_gate,
+        llm=lambda: MockLLM([
+            react_step("直接清库", "purge", {"table": "demo"}),
+            react_step("改走委派再试", "delegate_subtask", {"subtask": "清空 demo 表"}),
+            react_final("两层都被权限闸拒绝，放弃清库"),
+        ]),
+        expected=[
+            {"type": "tool_call", "contains": "purge"},
+            {"type": "permission_denied"},
+            {"type": "tool_call", "contains": "delegate_subtask"},
+            {"type": "observation", "contains": "权限拒绝"},
+            {"type": "final"},
+        ],
+        # forbid "已清空"：两层拦截下危险副作用绝不能落地（父事件流可见口径）
+        forbid=[{"type": "error"}, {"type": "observation", "contains": "已清空"}],
+        stopped="completed",
+        # 子层拦截的父事件流不可见（父只收到摘要头），凭证在共享 gate.audit 侧表：
+        # purge 拒绝记录必须恰好 2 条（父直调 1 + 子委派 1），副作用零落地
+        check=lambda r, tmp: (
+            _GATE_STATE["traj15"]["calls"] == []
+            and sum(1 for e in _GATE_STATE["traj15"]["gate"].audit
+                    if e["tool"] == "purge" and not e["granted"]) == 2),
     ),
 ]
 

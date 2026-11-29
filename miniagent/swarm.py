@@ -16,6 +16,13 @@ MINI-1（评审 4.0）：delegate_subtask 一次调用 = 子 Agent 完整多步�
 容纳 max_steps=6 子循环；按需可调）。注意：超时被放弃的子 Agent 线程无法强杀、
 会自然跑完（无协作式取消钩子，结果被丢弃）——烧钱幅度由 budget_tokens 熔断兜底，
 见 tools.py invoke 注记与 README「边界与已知限制」。
+
+MINI-33（权限闸覆盖面审计）：委派路径补齐权限闸继承——`gate=` 传入的必须是
+**父 Agent 的同一个 gate 对象**（共享审计表与 confirmer/hub，子层审批请求天然
+路由进父的 SSE/审批端点，可被决议）。禁止给子 Agent 新建独立 hub：独立 confirmer
+没有外部决议通道，其挂起的审批永不可决（fail-safe 超时默认拒绝）。缺省 gate=None
+零行为变化（兼容既有调用点）。子层拒绝凭证此前只留在子事件流里（父事件流看不到
+子 permission_denied），现摘要头带"权限拒绝 N 次"计数——审计链在委派层不断链。
 """
 from __future__ import annotations
 
@@ -50,6 +57,7 @@ def make_subagent_tool(
     task_hint: str = "完成父 Agent 交代的子任务",
     budget_tokens: int = 1500,
     max_steps: int = 6,
+    gate=None,
 ) -> Tool:
     """构造一个 `delegate_subtask` 工具。
 
@@ -57,6 +65,10 @@ def make_subagent_tool(
     熔断（预算耗尽不再发起新 LLM 调用，stopped_reason="token_budget"），
     ContextConfig(max_tokens=budget_tokens) 在上下文层强制压缩；tracer 累计的
     事件负载口径照常写进报告头。
+
+    gate（MINI-33）：子 Agent 的权限闸。应传**父 Agent 的同一个 gate 对象**——
+    共享审计表（audit）与 confirmer/hub（子层的审批请求由父侧端点决议）；
+    None = 子 Agent 无权限闸（与历史行为一致，工具全放行）。
     """
 
     registry = tools if isinstance(tools, ToolRegistry) else ToolRegistry(tools)
@@ -79,9 +91,18 @@ def make_subagent_tool(
                 guard=GuardConfig(max_total_tokens=budget_tokens, max_steps=max_steps),
             ),
             tracers=[budget_tracer],
+            gate=gate,
         )
 
+        # MINI-33：审计链不断链——快照共享审计表的长度，本次委派结束后统计新增的
+        # 拒绝数写进摘要头（父事件流看不到子层 permission_denied 事件，这是子层
+        # 拦截对父可见的唯一通道）。并发委派下其他线程可能同时追加审计（GIL 下
+        # append 原子、计数不丢，但跨线程的边界归属是近似口径——如实声明）。
+        audit_before = len(gate.audit) if gate is not None else 0
         result = child.run(f"{task_hint}\n\n子任务：{subtask}")
+        denied = 0
+        if gate is not None:
+            denied = sum(1 for e in gate.audit[audit_before:] if not e.get("granted"))
 
         summary = result.final or (
             f"[子任务未完成] 已推进 {result.steps} 步，最后事件: "
@@ -90,6 +111,8 @@ def make_subagent_tool(
         used = spent["tokens"]
         header = (f"[子Agent报告] 预算 {budget_tokens} tokens，实耗 {used}，"
                   f"状态 {result.stopped_reason}")
+        if denied:
+            header += f"，权限拒绝 {denied} 次（详见共享审计表）"
         if used > budget_tokens:
             header += "（超预算，结果按部分结果处理）"
         return f"{header}\n{summary}"

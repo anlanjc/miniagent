@@ -3,7 +3,7 @@
 串三个 mock 确定性评测并校验冻结口径，任一劣化 SystemExit(1)：
 1. run_eval.py        → A 12/12 / B 12/12 / C 10/12（压缩 12/12 vs 硬截断 10/12 的对照语义）
 2. eval_compress.py   → overall_retention == 1.00（MINI-12 postfix 口径，tail 桶不再归零）
-3. run_trajectory.py  → 14 条机制路径全过（脚本自身已 SystemExit 门禁，这里复核 JSON）
+3. run_trajectory.py  → 15 条机制路径全过（脚本自身已 SystemExit 门禁，这里复核 JSON）
 
 此前三个评测都只产报告不挡合并——CI 恒绿的假门禁。门禁阈值是冻结口径的
 精确匹配（全 mock 无网络，确定性可复现），劣化即说明行为漂移，挡合并归因。
@@ -61,8 +61,8 @@ def check_compress_fidelity(out_path: Path) -> None:
 def check_trajectory() -> None:
     data = json.loads((EVALS / "trajectory_results.json").read_text(encoding="utf-8"))
     summary = data.get("summary") or {}
-    if not summary.get("gate") or summary.get("pass") != "14/14":
-        FAILURES.append(f"轨迹评测: {summary.get('pass')} != 14/14")
+    if not summary.get("gate") or summary.get("pass") != "15/15":
+        FAILURES.append(f"轨迹评测: {summary.get('pass')} != 15/15")
 
 
 def main() -> int:

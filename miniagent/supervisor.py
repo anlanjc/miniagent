@@ -7,6 +7,11 @@ supervisor 是"运行时按能力自动路由"（编排视角）——路由决�
 路由两档：
 - rule：worker 声明 keywords，命中即路由（确定性，测试/演示用）
 - llm：真模型按 worker 描述选人（接口就位，名字不合法抛 RoutingError）
+
+MINI-33（权限闸覆盖面审计）：SupervisorRuntime(gate=...)——worker 的 Agent 执行
+工具前过与宿主同一个权限闸。默认构建路径直接传入；工厂产物在**不覆盖工厂显式
+gate 的前提下**补挂（agent.gate = agent.gate or self.gate：工厂自带定制闸的语义
+不被运行时偷换，缺闸的才继承）。gate=None（缺省）零行为变化。
 """
 from __future__ import annotations
 
@@ -54,6 +59,7 @@ class SupervisorRuntime:
         registries: dict[str, ToolRegistry] | None = None,
         total_budget_tokens: int = 4000,
         routing: str = "rule",
+        gate=None,
     ):
         if not workers:
             raise ValueError("至少需要一个 worker")
@@ -62,6 +68,9 @@ class SupervisorRuntime:
         self.registries = registries or {}
         self.total_budget = total_budget_tokens
         self.routing = routing
+        # MINI-33：worker Agent 共享的权限闸（与宿主 Agent 同一对象 = 同一审计表/
+        # 同一 confirmer；None = 不挂闸，与历史行为一致）
+        self.gate = gate
         self.spent: dict[str, int] = {w.name: 0 for w in workers}
         self._budget_lock = threading.Lock()
 
@@ -108,9 +117,13 @@ class SupervisorRuntime:
 
         reg = self.registries.get(worker.name, ToolRegistry([]))
         agent = (worker.agent_factory() if worker.agent_factory
-                 else Agent(self.llm, reg, AgentConfig(mode="react")))
+                 else Agent(self.llm, reg, AgentConfig(mode="react"), gate=self.gate))
         agent.config.guard.max_steps = worker.max_steps
         agent.config.context.max_tokens = worker.budget_tokens
+        # MINI-33：工厂产物补挂运行时闸——`or` 不覆盖工厂显式自带的 gate（定制闸
+        # 的语义不被运行时偷换），只给缺闸的继承；运行时不新建闸（见模块 docstring）
+        if self.gate is not None:
+            agent.gate = agent.gate or self.gate
 
         spent = {"tokens": 0}
 
@@ -149,6 +162,11 @@ class SupervisorRuntime:
         MockLLM/连接），共享可变状态的 factory 不适合并发。路由与执行真并发，
         聚合账目的读改写在锁内串行化，超总预算的任务产出部分结果标记。
         结果按入参顺序返回，单任务失败不拖垮整批（dispatch_error 归因）。
+
+        MINI-33：共享 gate 时各 worker 的权限审计都追加进**同一张 audit 表**——
+        GIL 下 list.append 原子、记录不丢，但条目顺序跨线程交错、无法按任务归属
+        归组（审计总账口径，非按任务分账）；需要按任务分账时给每个 worker 独立
+        配闸。审批同理：共享 confirmer/hub 的 pending 请求在父侧端点统一决议。
         """
         if not tasks:
             return []
