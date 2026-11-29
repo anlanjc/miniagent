@@ -301,3 +301,26 @@ cd miniagent
 - **终态**：253→**268 passed**（+10 委派闸继承 +5 /runs 列表）；ruff 全仓 0；
   eval_gate exit 0（轨迹 **15/15**，eval_gate 期望同提交升级）；run_eval/
   compress 产物与批次前对照零漂移；react 真模型冻结产物未触碰。
+
+## 15. fc 全量首跑——双模式受控对照落地（2026-11-29，用户批准 ≤¥2 新窗口）
+
+> MINI-35 隔离代码 + 独立账本窗口（.real_batch_ledger_fc.json，与 react ¥0.76
+> 窗口分开记账）获批后执行；react 冻结产物执行前后 SHA 逐位一致（零触碰）。
+
+- **30 任务 fc 批量：pass@1 30/30 = 100%，一次通过**（无补跑无重判，30 条全部
+  completed）；平均 2.57 步 / P50 延迟 6.3s / tokens 总量 P50 2,773 / **协议恢复
+  0 次**（fc 原生 tool_calls 无 react 串扰形态——react 同日复测口径为 1 次）。
+- **双模式对照表**（两列均 real、各自独立窗口，见 real_fc_report.md）：
+
+| 模式 | pass@1 | 平均步数 | 延迟 P50 | tokens 总量 P50 | 协议恢复 |
+|---|---|---|---|---|---|
+| react（2026-11-29 复测） | 30/30 | 3.80 | 11.4s | 2,484 | 1 |
+| fc（2026-11-29 首跑） | 30/30 | **2.57** | **6.3s** | 2,773 | **0** |
+
+- 诚实解读：fc 步数更少/延迟更低（原生 tool_calls 免文本协议解析），单任务
+  tokens 略高（system + schema 菜单开销）；两模式 100% 判据全过、护栏零触发
+  ——**双模式受控对照成立：协议选择不改变正确性，只改变步数/延迟/开销形态**。
+- **花费**：本 fc 窗口 69,081 in / 8,170 out，保守上限价估 **¥0.37**（上限 ¥2
+  未超；react 窗口 ¥0.7563 未动）。key 自 policy-compass/.env 读取，输出零回显。
+- 产物：evals/real_fc_results.json + real_fc_report.md（含 react 参照列）+
+  artifacts/real_fc_batch/（逐任务结果文件）；判据与 react 同一 TASKS 表。

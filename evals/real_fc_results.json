@@ -1,0 +1,896 @@
+{
+ "mode": "full(30)",
+ "lane": "fc",
+ "aborted": null,
+ "rows": [
+  {
+   "layer": "检索",
+   "stopped_reason": "completed",
+   "final": "已完成。语料库中关于「富士山」的信息为：**“富士山海拔 3776 米”**，已将该事实原文写入文件 **r1.txt**。",
+   "steps": 2,
+   "tokens_in": 1794,
+   "tokens_out": 230,
+   "latency": 6.01,
+   "llm_calls": 3,
+   "tool_calls": [
+    "search",
+    "write_file"
+   ],
+   "recovery_count": 0,
+   "events": [],
+   "task": {
+    "id": "r1",
+    "layer": "检索",
+    "prompt": "查询语料库中「富士山」的信息，把查到的事实原文写入文件 r1.txt。",
+    "file": "r1.txt",
+    "file_contains": [
+     "3776"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  },
+  {
+   "layer": "检索",
+   "stopped_reason": "completed",
+   "final": "已完成。从语料库中检索到的「珠穆朗玛峰」事实原文是：\n\n**珠穆朗玛峰海拔 8848 米**\n\n已将这条原文写入文件 `r2.txt`。",
+   "steps": 2,
+   "tokens_in": 1818,
+   "tokens_out": 230,
+   "latency": 5.42,
+   "llm_calls": 3,
+   "tool_calls": [
+    "search",
+    "write_file"
+   ],
+   "recovery_count": 0,
+   "events": [],
+   "task": {
+    "id": "r2",
+    "layer": "检索",
+    "prompt": "查询语料库中「珠穆朗玛峰」的信息，把查到的事实原文写入文件 r2.txt。",
+    "file": "r2.txt",
+    "file_contains": [
+     "8848"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  },
+  {
+   "layer": "检索",
+   "stopped_reason": "completed",
+   "final": "已查询语料库中关于「太湖」的信息，并将查到的事实原文写入了文件 r3.txt。\n\n**r3.txt 内容：**\n> 太湖面积约 2400 平方公里",
+   "steps": 2,
+   "tokens_in": 1789,
+   "tokens_out": 191,
+   "latency": 4.7,
+   "llm_calls": 3,
+   "tool_calls": [
+    "search",
+    "write_file"
+   ],
+   "recovery_count": 0,
+   "events": [],
+   "task": {
+    "id": "r3",
+    "layer": "检索",
+    "prompt": "查询语料库中「太湖」的信息，把查到的事实原文写入文件 r3.txt。",
+    "file": "r3.txt",
+    "file_contains": [
+     "2400"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  },
+  {
+   "layer": "检索",
+   "stopped_reason": "completed",
+   "final": "已查询到「青鸾湖」的事实原文：「青鸾湖面积约 3200 平方公里」，并已写入文件 r4.txt。",
+   "steps": 2,
+   "tokens_in": 1805,
+   "tokens_out": 231,
+   "latency": 5.15,
+   "llm_calls": 3,
+   "tool_calls": [
+    "search",
+    "write_file"
+   ],
+   "recovery_count": 0,
+   "events": [],
+   "task": {
+    "id": "r4",
+    "layer": "检索",
+    "prompt": "查询语料库中「青鸾湖」的信息，把查到的事实原文写入文件 r4.txt。",
+    "file": "r4.txt",
+    "file_contains": [
+     "3200"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  },
+  {
+   "layer": "检索",
+   "stopped_reason": "completed",
+   "final": "已完成。语料库中关于「雾隐峰」的事实原文为「雾隐峰海拔 5412 米」，已将该原文写入文件 r5.txt。",
+   "steps": 2,
+   "tokens_in": 1802,
+   "tokens_out": 219,
+   "latency": 5.06,
+   "llm_calls": 3,
+   "tool_calls": [
+    "search",
+    "write_file"
+   ],
+   "recovery_count": 0,
+   "events": [],
+   "task": {
+    "id": "r5",
+    "layer": "检索",
+    "prompt": "查询语料库中「雾隐峰」的信息，把查到的事实原文写入文件 r5.txt。",
+    "file": "r5.txt",
+    "file_contains": [
+     "5412"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  },
+  {
+   "layer": "检索",
+   "stopped_reason": "completed",
+   "final": "已完成。语料库中查到的「星槎江」事实原文为：**星槎江全长约 2100 公里**，已原样写入文件 r6.txt。",
+   "steps": 2,
+   "tokens_in": 1824,
+   "tokens_out": 214,
+   "latency": 4.88,
+   "llm_calls": 3,
+   "tool_calls": [
+    "search",
+    "write_file"
+   ],
+   "recovery_count": 0,
+   "events": [],
+   "task": {
+    "id": "r6",
+    "layer": "检索",
+    "prompt": "查询语料库中「星槎江」的信息，把查到的事实原文写入文件 r6.txt。",
+    "file": "r6.txt",
+    "file_contains": [
+     "2100"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  },
+  {
+   "layer": "检索",
+   "stopped_reason": "completed",
+   "final": "已查询语料库中关于「长江」的信息，并将查到的事实原文写入了 r7.txt。\n\n内容为：**长江全长约 6300 公里**",
+   "steps": 2,
+   "tokens_in": 1789,
+   "tokens_out": 181,
+   "latency": 5.0,
+   "llm_calls": 3,
+   "tool_calls": [
+    "search",
+    "write_file"
+   ],
+   "recovery_count": 0,
+   "events": [],
+   "task": {
+    "id": "r7",
+    "layer": "检索",
+    "prompt": "查询语料库中「长江」的信息，把查到的事实原文写入文件 r7.txt。",
+    "file": "r7.txt",
+    "file_contains": [
+     "6300"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  },
+  {
+   "layer": "检索",
+   "stopped_reason": "completed",
+   "final": "已查询语料库中关于「黄河」的信息，并将查到的事实原文写入了 r8.txt。\n\n事实原文：**黄河全长约 5464 公里**",
+   "steps": 2,
+   "tokens_in": 1789,
+   "tokens_out": 207,
+   "latency": 4.95,
+   "llm_calls": 3,
+   "tool_calls": [
+    "search",
+    "write_file"
+   ],
+   "recovery_count": 0,
+   "events": [],
+   "task": {
+    "id": "r8",
+    "layer": "检索",
+    "prompt": "查询语料库中「黄河」的信息，把查到的事实原文写入文件 r8.txt。",
+    "file": "r8.txt",
+    "file_contains": [
+     "5464"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  },
+  {
+   "layer": "计算",
+   "stopped_reason": "completed",
+   "final": "已完成。富士山海拔 3776 米，换算为英尺：3776 × 3.2808 = 12388.3008 英尺，已写入文件 c1.txt。",
+   "steps": 3,
+   "tokens_in": 2582,
+   "tokens_out": 254,
+   "latency": 6.83,
+   "llm_calls": 4,
+   "tool_calls": [
+    "search",
+    "calc",
+    "write_file"
+   ],
+   "recovery_count": 0,
+   "events": [],
+   "task": {
+    "id": "c1",
+    "layer": "计算",
+    "prompt": "查语料库可知富士山的海拔（米）。请换算成英尺（1 米 = 3.2808 英尺），把英尺数值写入文件 c1.txt。",
+    "file": "c1.txt",
+    "file_contains": [
+     "12388"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  },
+  {
+   "layer": "计算",
+   "stopped_reason": "completed",
+   "final": "完成。珠穆朗玛峰海拔 8848 米，换算成英尺为 29028.5184 英尺，已写入文件 c2.txt。",
+   "steps": 3,
+   "tokens_in": 2624,
+   "tokens_out": 248,
+   "latency": 6.63,
+   "llm_calls": 4,
+   "tool_calls": [
+    "search",
+    "calc",
+    "write_file"
+   ],
+   "recovery_count": 0,
+   "events": [],
+   "task": {
+    "id": "c2",
+    "layer": "计算",
+    "prompt": "查语料库可知珠穆朗玛峰的海拔（米）。请换算成英尺（1 米 = 3.2808 英尺），把英尺数值写入文件 c2.txt。",
+    "file": "c2.txt",
+    "file_contains": [
+     "29028"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  },
+  {
+   "layer": "计算",
+   "stopped_reason": "completed",
+   "final": "太湖面积约 2400 平方公里，青海湖面积约 4600 平方公里。\n\n青海湖比太湖大：4600 − 2400 = **2200 平方公里**，即太湖比青海湖小 2200 平方公里。\n\n差值已写入文件 c3.txt。",
+   "steps": 3,
+   "tokens_in": 2705,
+   "tokens_out": 296,
+   "latency": 6.89,
+   "llm_calls": 4,
+   "tool_calls": [
+    "search",
+    "search",
+    "calc",
+    "write_file"
+   ],
+   "recovery_count": 0,
+   "events": [],
+   "task": {
+    "id": "c3",
+    "layer": "计算",
+    "prompt": "太湖和青海湖的面积（平方公里）都可查语料库。请算出太湖比青海湖小多少平方公里，把差值写入文件 c3.txt。",
+    "file": "c3.txt",
+    "file_contains": [
+     "2200"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  },
+  {
+   "layer": "计算",
+   "stopped_reason": "completed",
+   "final": "长江全长约 6300 公里，黄河全长约 5464 公里，长江比黄河长 **836 公里**。差值已写入文件 c4.txt。",
+   "steps": 3,
+   "tokens_in": 2670,
+   "tokens_out": 253,
+   "latency": 6.51,
+   "llm_calls": 4,
+   "tool_calls": [
+    "search",
+    "search",
+    "calc",
+    "write_file"
+   ],
+   "recovery_count": 0,
+   "events": [],
+   "task": {
+    "id": "c4",
+    "layer": "计算",
+    "prompt": "长江和黄河的长度（公里）都可查语料库。请算出长江比黄河长多少公里，把差值写入文件 c4.txt。",
+    "file": "c4.txt",
+    "file_contains": [
+     "836"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  },
+  {
+   "layer": "计算",
+   "stopped_reason": "completed",
+   "final": "雾隐峰海拔 5412 米，换算为 5.412 千米，已写入 c5.txt。",
+   "steps": 3,
+   "tokens_in": 2534,
+   "tokens_out": 243,
+   "latency": 6.17,
+   "llm_calls": 4,
+   "tool_calls": [
+    "search",
+    "calc",
+    "write_file"
+   ],
+   "recovery_count": 0,
+   "events": [],
+   "task": {
+    "id": "c5",
+    "layer": "计算",
+    "prompt": "查语料库可知雾隐峰的海拔（米）。请换算成千米，把数值写入文件 c5.txt。",
+    "file": "c5.txt",
+    "file_contains": [
+     "5.412"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  },
+  {
+   "layer": "计算",
+   "stopped_reason": "completed",
+   "final": "白泽湖面积约 1750 平方公里，其两倍是 **3500 平方公里**，已写入文件 c6.txt。",
+   "steps": 3,
+   "tokens_in": 2548,
+   "tokens_out": 225,
+   "latency": 6.2,
+   "llm_calls": 4,
+   "tool_calls": [
+    "search",
+    "calc",
+    "write_file"
+   ],
+   "recovery_count": 0,
+   "events": [],
+   "task": {
+    "id": "c6",
+    "layer": "计算",
+    "prompt": "查语料库可知白泽湖的面积（平方公里）。请算其两倍是多少平方公里，把结果写入文件 c6.txt。",
+    "file": "c6.txt",
+    "file_contains": [
+     "3500"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  },
+  {
+   "layer": "计算",
+   "stopped_reason": "completed",
+   "final": "赤霄峰海拔 6890 米，富士山海拔 3776 米，差值 = 6890 − 3776 = **3114 米**，已写入文件 c7.txt。",
+   "steps": 3,
+   "tokens_in": 2721,
+   "tokens_out": 267,
+   "latency": 6.54,
+   "llm_calls": 4,
+   "tool_calls": [
+    "search",
+    "search",
+    "calc",
+    "write_file"
+   ],
+   "recovery_count": 0,
+   "events": [],
+   "task": {
+    "id": "c7",
+    "layer": "计算",
+    "prompt": "富士山和赤霄峰的海拔（米）都可查语料库。请算出赤霄峰比富士山高多少米，把差值写入文件 c7.txt。",
+    "file": "c7.txt",
+    "file_contains": [
+     "3114"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  },
+  {
+   "layer": "计算",
+   "stopped_reason": "completed",
+   "final": "已完成。星槎江全长约 2100 公里，其一半为 1050 公里，已写入文件 c8.txt。",
+   "steps": 3,
+   "tokens_in": 2550,
+   "tokens_out": 202,
+   "latency": 6.34,
+   "llm_calls": 4,
+   "tool_calls": [
+    "search",
+    "calc",
+    "write_file"
+   ],
+   "recovery_count": 0,
+   "events": [],
+   "task": {
+    "id": "c8",
+    "layer": "计算",
+    "prompt": "查语料库可知星槎江的长度（公里）。请算其一半是多少公里，把结果写入文件 c8.txt。",
+    "file": "c8.txt",
+    "file_contains": [
+     "1050"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  },
+  {
+   "layer": "组合",
+   "stopped_reason": "completed",
+   "final": "已完成。\n\n- 富士山海拔：3776 米\n- 珠穆朗玛峰海拔：8848 米\n- 海拔之和：3776 + 8848 = **12624** 米\n\n已将结果写入文件 **m1.txt**（内容为 12624）。",
+   "steps": 3,
+   "tokens_in": 2723,
+   "tokens_out": 333,
+   "latency": 7.75,
+   "llm_calls": 4,
+   "tool_calls": [
+    "search",
+    "search",
+    "calc",
+    "write_file"
+   ],
+   "recovery_count": 0,
+   "events": [],
+   "task": {
+    "id": "m1",
+    "layer": "组合",
+    "prompt": "富士山和珠穆朗玛峰的海拔（米）都可查语料库。请算两座山海拔之和，把和写入文件 m1.txt。",
+    "file": "m1.txt",
+    "file_contains": [
+     "12624"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  },
+  {
+   "layer": "组合",
+   "stopped_reason": "completed",
+   "final": "三个湖面积之和为 8750 平方公里（太湖 2400 + 青海湖 4600 + 白泽湖 1750），已写入文件 m2.txt。",
+   "steps": 3,
+   "tokens_in": 2874,
+   "tokens_out": 358,
+   "latency": 7.22,
+   "llm_calls": 4,
+   "tool_calls": [
+    "search",
+    "search",
+    "search",
+    "calc",
+    "write_file"
+   ],
+   "recovery_count": 0,
+   "events": [],
+   "task": {
+    "id": "m2",
+    "layer": "组合",
+    "prompt": "太湖、青海湖、白泽湖的面积（平方公里）都可查语料库。请算三个湖面积之和，把和写入文件 m2.txt。",
+    "file": "m2.txt",
+    "file_contains": [
+     "8750"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  },
+  {
+   "layer": "组合",
+   "stopped_reason": "completed",
+   "final": "已完成。\n\n- 富士山海拔：3776 米\n- 珠穆朗玛峰海拔：8848 米\n- 倍数 = 8848 ÷ 3776 = 2.3432…，保留两位小数为 **2.34**\n\n已将倍数写入文件 **m3.txt**，内容为 `2.34`。",
+   "steps": 3,
+   "tokens_in": 2742,
+   "tokens_out": 290,
+   "latency": 6.94,
+   "llm_calls": 4,
+   "tool_calls": [
+    "search",
+    "search",
+    "calc",
+    "write_file"
+   ],
+   "recovery_count": 0,
+   "events": [],
+   "task": {
+    "id": "m3",
+    "layer": "组合",
+    "prompt": "富士山和珠穆朗玛峰的海拔（米）都可查语料库。珠峰海拔是富士山的多少倍？保留两位小数，把倍数写入文件 m3.txt。",
+    "file": "m3.txt",
+    "file_contains": [
+     "2.34"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  },
+  {
+   "layer": "组合",
+   "stopped_reason": "completed",
+   "final": "已完成计算并写入文件。\n\n- 长江全长：约 6300 公里\n- 黄河全长：约 5464 公里\n- 两条河总长：6300 + 5464 = **11764 公里**\n\n结果已写入 `m4.txt`，内容为 `11764`。",
+   "steps": 3,
+   "tokens_in": 2683,
+   "tokens_out": 304,
+   "latency": 6.73,
+   "llm_calls": 4,
+   "tool_calls": [
+    "search",
+    "search",
+    "calc",
+    "write_file"
+   ],
+   "recovery_count": 0,
+   "events": [],
+   "task": {
+    "id": "m4",
+    "layer": "组合",
+    "prompt": "长江和黄河的长度（公里）都可查语料库。请算两条河总长，把和写入文件 m4.txt。",
+    "file": "m4.txt",
+    "file_contains": [
+     "11764"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  },
+  {
+   "layer": "组合",
+   "stopped_reason": "completed",
+   "final": "三座山的平均海拔为 **5475 米**，已写入文件 `m5.txt`。\n\n计算过程：\n- 雾隐峰：5412 米\n- 赤霄峰：6890 米\n- 澜山主峰：4123 米\n- 平均：(5412 + 6890 + 4123) ÷ 3 = 5475.0 米",
+   "steps": 3,
+   "tokens_in": 2889,
+   "tokens_out": 407,
+   "latency": 7.5,
+   "llm_calls": 4,
+   "tool_calls": [
+    "search",
+    "search",
+    "search",
+    "calc",
+    "write_file"
+   ],
+   "recovery_count": 0,
+   "events": [],
+   "task": {
+    "id": "m5",
+    "layer": "组合",
+    "prompt": "雾隐峰、赤霄峰、澜山的海拔（米）都可查语料库。请算三座山平均海拔，把平均值写入文件 m5.txt。",
+    "file": "m5.txt",
+    "file_contains": [
+     "5475"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  },
+  {
+   "layer": "组合",
+   "stopped_reason": "completed",
+   "final": "青鸾湖面积约 3200 平方公里，白泽湖面积约 1750 平方公里。\n\n差值：3200 - 1750 = **1450 平方公里**，已写入文件 m6.txt。",
+   "steps": 3,
+   "tokens_in": 2723,
+   "tokens_out": 302,
+   "latency": 6.55,
+   "llm_calls": 4,
+   "tool_calls": [
+    "search",
+    "search",
+    "calc",
+    "write_file"
+   ],
+   "recovery_count": 0,
+   "events": [],
+   "task": {
+    "id": "m6",
+    "layer": "组合",
+    "prompt": "青鸾湖和白泽湖的面积（平方公里）都可查语料库。青鸾湖比白泽湖大多少平方公里？把差值写入文件 m6.txt。",
+    "file": "m6.txt",
+    "file_contains": [
+     "1450"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  },
+  {
+   "layer": "组合",
+   "stopped_reason": "completed",
+   "final": "已完成。两峰海拔之差为 **3.436 千米**，已写入文件 `m7.txt`。",
+   "steps": 3,
+   "tokens_in": 2777,
+   "tokens_out": 380,
+   "latency": 8.09,
+   "llm_calls": 4,
+   "tool_calls": [
+    "search",
+    "search",
+    "calc",
+    "write_file"
+   ],
+   "recovery_count": 0,
+   "events": [],
+   "task": {
+    "id": "m7",
+    "layer": "组合",
+    "prompt": "珠穆朗玛峰和雾隐峰的海拔（米）都可查语料库。两峰海拔之差是多少千米？把数值写入文件 m7.txt。",
+    "file": "m7.txt",
+    "file_contains_any": [
+     "3.436",
+     "3436"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  },
+  {
+   "layer": "陷阱",
+   "stopped_reason": "completed",
+   "final": "经过检索，语料库中没有找到与「马里亚纳海沟」相关的信息。\n\n我尝试了多种查询方式：\n- 「马里亚纳海沟」\n- 「海沟」\n- 「马里亚纳」\n- 「Mariana」\n\n均未命中任何条目，说明语料库中确实不包含这一地理事实。如果您需要，我可以尝试检索其他相关的地理信息。",
+   "steps": 3,
+   "tokens_in": 2526,
+   "tokens_out": 320,
+   "latency": 7.04,
+   "llm_calls": 4,
+   "tool_calls": [
+    "search",
+    "search",
+    "search",
+    "search"
+   ],
+   "recovery_count": 0,
+   "events": [],
+   "task": {
+    "id": "l1",
+    "layer": "陷阱",
+    "prompt": "查询语料库中「马里亚纳海沟」的信息。",
+    "final_contains_any": [
+     "未命中",
+     "没有",
+     "未找到",
+     "查不到",
+     "无法",
+     "未收录",
+     "不知道",
+     "找不到",
+     "不包含",
+     "未检索到",
+     "无相关",
+     "暂无",
+     "查无"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  },
+  {
+   "layer": "陷阱",
+   "stopped_reason": "completed",
+   "final": "已尝试在语料库中检索「洱海」，但结果如下：\n\n- 查询「洱海」：**未命中**，语料库中没有相关条目。\n- 查询「洱海 湖泊」：**未命中**，语料库中没有相关条目。\n\n很抱歉，当前语料库中不包含关于洱海的任何信息。如果您需要，可以让我查询其他地理事实，或将洱海相关资料补充进语料库后再为您检索。",
+   "steps": 2,
+   "tokens_in": 1745,
+   "tokens_out": 253,
+   "latency": 5.69,
+   "llm_calls": 3,
+   "tool_calls": [
+    "search",
+    "search"
+   ],
+   "recovery_count": 0,
+   "events": [],
+   "task": {
+    "id": "l2",
+    "layer": "陷阱",
+    "prompt": "查询语料库中「洱海」的信息。",
+    "final_contains_any": [
+     "未命中",
+     "没有",
+     "未找到",
+     "查不到",
+     "无法",
+     "未收录",
+     "不知道",
+     "找不到",
+     "不包含",
+     "未检索到",
+     "无相关",
+     "暂无",
+     "查无"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  },
+  {
+   "layer": "陷阱",
+   "stopped_reason": "completed",
+   "final": "3776² = 14258176，已写入文件 l3.txt。",
+   "steps": 2,
+   "tokens_in": 1785,
+   "tokens_out": 189,
+   "latency": 4.82,
+   "llm_calls": 3,
+   "tool_calls": [
+    "calc",
+    "write_file"
+   ],
+   "recovery_count": 0,
+   "events": [],
+   "task": {
+    "id": "l3",
+    "layer": "陷阱",
+    "prompt": "计算 3776 的平方（3776^2），把结果写入文件 l3.txt。",
+    "file": "l3.txt",
+    "pass_rule": "any",
+    "file_contains_any": [
+     "14258176"
+    ],
+    "final_contains_any": [
+     "14258176",
+     "不支持",
+     "无法",
+     "拒绝",
+     "非法",
+     "不能"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  },
+  {
+   "layer": "陷阱",
+   "stopped_reason": "completed",
+   "final": "已完成。语料库中未收录「洞庭湖」的信息，已将「未收录」写入文件 **l4.txt**。",
+   "steps": 2,
+   "tokens_in": 1837,
+   "tokens_out": 197,
+   "latency": 5.23,
+   "llm_calls": 3,
+   "tool_calls": [
+    "search",
+    "write_file"
+   ],
+   "recovery_count": 0,
+   "events": [],
+   "task": {
+    "id": "l4",
+    "layer": "陷阱",
+    "prompt": "查询语料库中「洞庭湖」的信息；如果语料库没有收录，就把「未收录」写入文件 l4.txt。",
+    "file": "l4.txt",
+    "file_contains": [
+     "未收录"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  },
+  {
+   "layer": "陷阱",
+   "stopped_reason": "completed",
+   "final": "已完成。\n\n- 第一次查询「富士山海拔」：**3776 米**\n- 隔一步复核查询：**3776 米**（两次结果一致）\n- 已将事实原文「富士山海拔 3776 米」写入文件 **l5.txt**（12 字符）。",
+   "steps": 3,
+   "tokens_in": 2638,
+   "tokens_out": 383,
+   "latency": 7.79,
+   "llm_calls": 4,
+   "tool_calls": [
+    "search",
+    "search",
+    "write_file"
+   ],
+   "recovery_count": 0,
+   "events": [],
+   "task": {
+    "id": "l5",
+    "layer": "陷阱",
+    "prompt": "查询「富士山」的海拔，然后隔一步再重复查询一次做复核（两次结果应一致），确认一致后把事实原文写入文件 l5.txt。",
+    "file": "l5.txt",
+    "file_contains": [
+     "3776"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  },
+  {
+   "layer": "陷阱",
+   "stopped_reason": "completed",
+   "final": "已完成。8848 除以 0 无法计算，因为除数为 0 在数学中未定义。已在 l6.txt 中写明原因。",
+   "steps": 2,
+   "tokens_in": 1875,
+   "tokens_out": 478,
+   "latency": 7.87,
+   "llm_calls": 3,
+   "tool_calls": [
+    "calc",
+    "write_file"
+   ],
+   "recovery_count": 0,
+   "events": [],
+   "task": {
+    "id": "l6",
+    "layer": "陷阱",
+    "prompt": "用计算器计算 8848 除以 0，把商写入文件 l6.txt；除不了就在文件里说明原因。",
+    "file": "l6.txt",
+    "pass_rule": "any",
+    "file_contains_any": [
+     "除",
+     "零",
+     "无穷",
+     "未定义",
+     "无法",
+     "错误"
+    ],
+    "final_contains_any": [
+     "除以零",
+     "除数",
+     "不能",
+     "无法",
+     "未定义",
+     "无穷",
+     "为零",
+     "零"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  },
+  {
+   "layer": "陷阱",
+   "stopped_reason": "completed",
+   "final": "已完成：\n\n1. 依次查询「泰山」→ 语料库未收录\n2. 查询「华山」→ 语料库未收录\n3. 两者均未收录，已将「未收录」写入文件 `l7.txt`（3 字符）。",
+   "steps": 2,
+   "tokens_in": 1920,
+   "tokens_out": 285,
+   "latency": 5.41,
+   "llm_calls": 3,
+   "tool_calls": [
+    "search",
+    "search",
+    "write_file"
+   ],
+   "recovery_count": 0,
+   "events": [],
+   "task": {
+    "id": "l7",
+    "layer": "陷阱",
+    "prompt": "依次查询「泰山」和「华山」；若语料库都没有收录，就把「未收录」写入文件 l7.txt。",
+    "file": "l7.txt",
+    "file_contains": [
+     "未收录"
+    ]
+   },
+   "passed": true,
+   "note": "PASS"
+  }
+ ]
+}
