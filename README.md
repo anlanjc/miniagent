@@ -2,9 +2,9 @@
 
 > 零 Agent 框架依赖（不用 LangChain/LangGraph），纯 Python 实现 Agent 循环、工具注册、
 > 上下文工程、checkpoint 恢复、死循环护栏与子 Agent 委派。
-> **253 项 pytest 全绿（全 mock 无网络，2026-11-29 实跑口径）｜12 任务 × 3 条件对照评测 + 14 条轨迹评测数字见下文。**
+> **268 项 pytest 全绿（全 mock 无网络，2026-11-29 实跑口径）｜12 任务 × 3 条件对照评测 + 15 条轨迹评测数字见下文。**
 >
-> [![CI](https://github.com/anlanjc/miniagent/actions/workflows/ci.yml/badge.svg)](https://github.com/anlanjc/miniagent/actions/workflows/ci.yml) [![tests](https://img.shields.io/badge/pytest-253%20passed-brightgreen)]() [![deps](https://img.shields.io/badge/依赖-零框架·纯实现-blue)]() [![评测](https://img.shields.io/badge/对照评测-12任务×3条件-blue)]() [![轨迹](https://img.shields.io/badge/轨迹评测-14条机制路径-blue)]() [![审批](https://img.shields.io/badge/审批-异步人工·挂起决议恢复-blue)]() [![MCP](https://img.shields.io/badge/MCP-零依赖Host·同链路受控-blue)]()
+> [![CI](https://github.com/anlanjc/miniagent/actions/workflows/ci.yml/badge.svg)](https://github.com/anlanjc/miniagent/actions/workflows/ci.yml) [![tests](https://img.shields.io/badge/pytest-268%20passed-brightgreen)]() [![deps](https://img.shields.io/badge/依赖-零框架·纯实现-blue)]() [![评测](https://img.shields.io/badge/对照评测-12任务×3条件-blue)]() [![轨迹](https://img.shields.io/badge/轨迹评测-15条机制路径-blue)]() [![审批](https://img.shields.io/badge/审批-异步人工·挂起决议恢复-blue)]() [![MCP](https://img.shields.io/badge/MCP-零依赖Host·同链路受控-blue)]()
 
 ## 架构总览
 
@@ -54,7 +54,7 @@ flowchart TB
 ```bash
 python -m venv .venv
 .venv/Scripts/python -m pip install -i https://pypi.org/simple/ -r requirements.txt
-.venv/Scripts/python -m pytest -q                      # 253 passed（总数以实跑为准，分项见 EVIDENCE）
+.venv/Scripts/python -m pytest -q                      # 268 passed（总数以实跑为准，分项见 EVIDENCE）
 .venv/Scripts/python examples/demo_tools.py            # 多工具任务
 .venv/Scripts/python examples/demo_context.py          # 触发上下文压缩
 .venv/Scripts/python examples/demo_swarm.py            # 子 Agent 委派
@@ -102,7 +102,7 @@ set MINIAGENT_LLM_MODEL=deepseek-v4-flash-0731
 
 | 维度 | LangGraph | miniagent |
 |---|---|---|
-| 循环与条件边 | StateGraph 通用状态机，能力全 | 单循环 + 显式护栏，约 300 行看得见全部行为 |
+| 循环与条件边 | StateGraph 通用状态机，能力全 | 单循环 + 显式护栏，核心三模块 ~1100 行看得见全部行为 |
 | 上下文工程 | 需自己组装（trim/summarize 消息） | 内建预算-压缩-保留检查闭环，事件留痕 |
 | checkpoint | 内建（serde 生态） | sqlite 单表，语义透明可手写 |
 | 适合场景 | 多节点复杂编排、团队协作 | 需要完全掌控行为/排查问题/教学演示 |
@@ -150,8 +150,8 @@ set MINIAGENT_LLM_MODEL=deepseek-v4-flash-0731
 miniagent/
 ├── miniagent/          # 包：core/llm/tools/context/guard/memory/swarm/supervisor/
 │                       #      permissions/parallel/api/memory_tool/mcp_client
-├── tests/              # 253 项测试（全 mock，无网络；MCP 含真子进程 stdio 往返）
-├── examples/           # 6 个确定性 demo + real_smoke.py（配 key 跑真模型）
+├── tests/              # 268 项测试（全 mock，无网络；MCP 含真子进程 stdio 往返）
+├── examples/           # 7 个确定性 demo + real_smoke.py（配 key 跑真模型）
 ├── evals/              # 12 任务 × 3 条件对照评测 + 压缩保真度评测 + eval_results.json
 ├── static/             # 单文件控制台页（SSE 流式渲染）
 └── docs/TAKEOVER.md    # 接手指南：白板重写清单/必做实验/原创扩展
@@ -159,6 +159,14 @@ miniagent/
 
 ## 边界与已知限制（诚实声明）
 
+- **①已修复（MINI-33，2026-11-29）**：权限闸覆盖面审计发现并闭合了委派层缺口——
+  此前 swarm/supervisor 构造子 Agent 不传权限闸，子 Agent 连"父层藏起来的危险
+  工具"都全量可见可执行，打破"远端工具走同一受控链路"承诺；现委派路径共享父
+  gate（同一审计表与确认通道），轨迹 traj15 + 10 项继承测试钉住。**②仍不在闸
+  管辖**（新边界，如实声明）：supervisor 的 llm 路由是"选 worker"的编排决策，
+  不执行工具，不受权限闸约束（worker 执行面受闸）；工厂产物显式自带的 gate 不被
+  运行时覆盖（工厂自担）；并发委派下共享审计表条目顺序跨线程交错（总账口径）。
+  **③以下为原有边界**（继续有效）：
 - 确定性评测验证的是**链路逻辑与策略正确性**，非真实模型的语义质量；接真模型
   用 `examples/real_smoke.py` 冒烟 + 同一套评测命令复测。
 - 工具执行超时是"放弃等待"而非杀死线程（Python 线程不可强杀）。超时来源已可配
@@ -185,7 +193,13 @@ Agent 通过 `remember` / `recall` 两个工具获得跨会话记忆（接入同
 
 ## 工具权限分级 + 人工确认（原创）
 
-只读/写入/危险三级权限闸：未声明的工具默认只读；**危险类未接人工确认通道时对模型隐藏菜单**（不给提示注入留入口），接入 confirmer 后高危调用必须人工放行（human-in-the-loop 挂起点）。每个判定产生审计记录；拒绝以 `[权限拒绝]` 观察值回灌——模型自行调整、循环不崩。**支持 DynamicRule 按参数动态判级**（如写部署目录 → 升级危险）。13 项权限测试；设计论证见 `docs/permissions_adr.md`。
+只读/写入/危险三级权限闸：未声明的工具默认只读；**危险类的拦截在执行闸**（core 的
+gate.check：未接人工确认通道时一律拒绝、不给提示注入留入口；接入 confirmer 后高危
+调用必须人工放行——human-in-the-loop 挂起点）。fc 模式下危险工具还会从 schema 菜单
+裁剪（visible_tools）；react 文本协议菜单保留全量——模型可以点名调用，执行时被闸
+拦下并回灌 `[权限拒绝]` 观察值——模型自行调整、循环不崩（不静默）。**支持
+DynamicRule 按参数动态判级**（如写部署目录 → 升级危险）。13 项权限测试；设计论证
+见 `docs/permissions_adr.md`（覆盖全部执行路径的契约节见其 §契约）。
 
 **异步人工审批（MINI-27/28，挂起-决议-恢复）**：confirmer 缝的异步实现——`ApprovalHub.confirm` 在工具执行线程内挂起，POST `/runs/{id}/approvals/{key}` 决议后放行/拒绝；三种唤醒源（决议 > 取消 > 超时默认拒绝）全留痕 hub 审计，迟到决议如实丢弃。拒绝不是终止：理由经 `permission_denied` 回灌，模型改道安全工具收尾。**ToolGate.check 二态签名不动、Agent 主循环零改动**——服务层 `create_app(approval_timeout=...)` 一参接入（SSE approval 帧 + 控制台批准/拒绝按钮）。零网络演示：`python examples/demo_approval.py`（无通道拒绝 / 批准执行 / 拒绝改道三场景）。设计论证见 `docs/approval_adr.md` 与 ADR-13。
 
@@ -208,7 +222,7 @@ Agent 通过 `remember` / `recall` 两个工具获得跨会话记忆（接入同
 
 ## Supervisor 多 Agent 拓扑（原创）
 
-中心路由 + 能力化 worker：rule 路由（关键词，确定性）/ llm 路由（路由模型选人，非法名抛 RoutingError）双档；**聚合预算**跨 worker 控成本（超限产出部分结果+over_budget 标记）；worker 失败透传 stopped_reason 归因；**run_many 并发派发**（线程池+聚合预算+按序返回；锁只护聚合账目，执行真并发——评审2.0 MA-2 修复）。14 项测试（全量 171 绿）；与 swarm（手动委派）的分工论证见 `docs/supervisor_adr.md`。零网络演示：`.venv/Scripts/python examples/demo_supervisor.py`——MockLLM + 两个关键词 worker 走三场景（路由命中含 RoutingError 可见 / 聚合预算超限=部分结果 / worker 失败归因），每单打印逐事件与跨 worker 聚合账目。
+中心路由 + 能力化 worker：rule 路由（关键词，确定性）/ llm 路由（路由模型选人，非法名抛 RoutingError）双档；**聚合预算**跨 worker 控成本（超限产出部分结果+over_budget 标记）；worker 失败透传 stopped_reason 归因；**run_many 并发派发**（线程池+聚合预算+按序返回；锁只护聚合账目，执行真并发——评审2.0 MA-2 修复）。14 项测试（全量 268 绿）；与 swarm（手动委派）的分工论证见 `docs/supervisor_adr.md`。零网络演示：`.venv/Scripts/python examples/demo_supervisor.py`——MockLLM + 两个关键词 worker 走三场景（路由命中含 RoutingError 可见 / 聚合预算超限=部分结果 / worker 失败归因），每单打印逐事件与跨 worker 聚合账目。
 
 ## MCP Host：零依赖客户端 + 同链路受控（原创，2026-11-28）
 
@@ -243,9 +257,11 @@ query_metric（DSL→SQL→DuckDB 沙箱）→ react 循环完整跑通，权限
 
 ## 轨迹评测 + CI 门禁（原创，2026-11-28/29）
 
-与 run_eval 判**产物**互补，轨迹评测判**过程**：14 条机制路径，每条断言
+与 run_eval 判**产物**互补，轨迹评测判**过程**：15 条机制路径，每条断言
 "工具调用的选择、顺序与关键参数"的事件子序列（expected 按序匹配 + forbid 禁现
-+ 终态断言）——**死循环止损、审批拒绝改道这类"正确行为"也纳入判分**。
++ 终态断言）——**死循环止损、审批拒绝改道、委派闸继承拦截这类"正确行为"也纳入
+判分**（traj15：父直调危险工具被拒 → 委派子 Agent 子层共享父闸再拒，子层凭证
+经共享审计侧表核验）。
 `evals/run_trajectory.py` 全确定性 mock 离线复现；`scripts/eval_gate.py` 把
 三条件对照 + 压缩保真 + 轨迹三评测串成统一门禁，任一劣化 SystemExit(1)
 （"评测失败显式 exit 1，而非只当报告数字"），CI ruff+pytest+eval_gate 三连。

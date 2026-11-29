@@ -1,8 +1,9 @@
 """Demo：异步人工审批（挂起-决议-恢复，MINI-27/28）。
 
 三个场景（零网络：MockLLM；决议方用后台线程模拟"人工点批准/拒绝"）：
-① 无确认通道——DANGEROUS 工具无 confirmer：模型菜单里被隐藏（visible_tools
-   裁剪），硬调也被权限闸拒绝（permission_denied 可见，不静默）；
+① 无确认通道——DANGEROUS 工具无 confirmer：拦截在执行闸（未接通道一律拒绝；
+   fc 模式下还会从 schema 菜单裁剪，react 菜单保留全量文本——硬调同样被闸拦下，
+   permission_denied 可见，不静默）；
 ② 审批批准——ApprovalHub 挂起 → 决议线程"批准" → 危险工具真执行，
    hub.log 留痕（key/tool/waited_ms）；
 ③ 审批拒绝——理由回灌（permission_denied 携带"生产表禁止清空"），模型改道
@@ -68,8 +69,8 @@ def print_run(log: list, start: int, result) -> None:
 
 def main() -> None:
     print("=" * 74)
-    print("场景 ①：无确认通道——DANGEROUS 工具对模型隐藏（visible_tools 裁剪），"
-          "硬调被权限闸拒绝（护栏在模型控制之外）")
+    print("场景 ①：无确认通道——DANGEROUS 工具被执行闸拒绝（fc 模式另裁剪 schema 菜单；"
+          "react 菜单全量保留，硬调同样被拦——护栏在模型控制之外）")
     calls: list = []
     llm1 = MockLLM([react_step("清理", "purge", {"table": "users"}), react_final("不会到这里")])
     log: list = []

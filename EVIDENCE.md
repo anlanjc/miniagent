@@ -264,3 +264,40 @@ cd miniagent
   real_fc_smoke.json；10-29 冻结产物归档 artifacts/real_batch_2026-10-29/。
 - 口径说明：简历"真模型 30 任务 30/30=100%"数字不变（两轮同值），现挂双轮复现
   口径——首次 2026-10-29（冻结），复测 2026-11-29（一次通过）。
+
+## 14. 第四批：治理一致性 + 证据清账（2026-11-29，MINI-33~36，"提案→三审计→裁决"流程产出）
+
+> 流程：提案 agent（发现 B1 委派闸缺口）→ 三审计（面试价值/工程风险/诚实口径）
+> → 裁决合成 → 用户批准。零现金批次（fc 全量 30 任务 = 新窗口 ≤¥2 现金项，
+> 代码隔离已落地，执行待用户单独批准）。
+
+- **MINI-33 委派闸继承（B1 契约缺陷修复）**：工具进入执行的三条入口（本地注册/
+  MCP 桥接/子 Agent 委派）逐条核验——委派路径此前不传权限闸（子 Agent 绕过闸，
+  连父层藏起来的危险工具都可见可执行）；现 `make_subagent_tool(gate=)` /
+  `SupervisorRuntime(gate=)` 共享父 gate 对象（同一审计表+确认通道；独立 hub=
+  永不可决审批，测试钉死反模式）；delegate 摘要头带权限拒绝计数（子层拦截凭证
+  对父可见）；工厂产物 `agent.gate = agent.gate or self.gate`（不覆盖显式闸）。
+  叙事修正："危险工具拦截在执行闸（fc 菜单裁剪），react 菜单全量保留"——
+  此前"菜单隐藏"叙述不实（README/demo_approval 已改）。
+- **MINI-34 TAKEOVER §2 实验清账**：预算敏感性扫描（run_budget_sweep.py，复用
+  run_eval 冻结任务集；压缩严格占优 [150,260] / 截断追平 [320,1000]，260→320
+  分水岭；260 点摘要开销 4112 与冻结口径逐位一致交叉验证）+ LoopGuard 破坏-修复
+  对照（loopguard_probe.py 进程内打桩：有闸 4 次调用 loop_detected 止损 vs 无闸
+  白烧 6 次 +599 tokens）+ 幽灵测试名修正 + experiments.md 新建（五军令状清账，
+  n=12 不外推声明）。
+- **MINI-35 真模型双模式隔离（零现金）**：run_real_batch `--mode {react,fc}`，
+  fc 产物/账本全后缀分离（real_fc_* / .real_batch_ledger_fc.json 新窗口，五类
+  产物断言零交集）；attribute/报告归因 lane 感知（fc 无『FC JSON 串扰』）；fc
+  全量报告带 react 参照列（只读冻结产物）；动机改口"双模式受控对照"。
+- **MINI-36 GET /runs 历史列表**：RunArchive.list_rows 只取元数据列（防列表页
+  拖全表 JSON）；内存 LRU 在前 + 库内排除重复按 updated DESC——跨册时钟不可比
+  （monotonic vs time.time）绝不排序合并，docstring 写明正确性论证；响应带
+  archive_max_rows（持久化 ≠ 无限留存）；api.py 模块 docstring 既有承诺兑现。
+- **MINI-37 文档口径清账（B3 扩大版）**："300 行"人设 4 处重构（→核心三模块
+  ~1100 行可审计、全仓 3336 行）；PROJECT_BOOK 30 秒版重写（嵌入 30/30 双轮
+  真模型王牌）；README 边界节三段式（①已修复声明②新边界③原边界）；
+  permissions_adr.md 补"覆盖全部执行路径"契约节；"14 条轨迹"→15 全联动；
+  简历四份+证据链 253→268 对齐 + PDF 重生成。
+- **终态**：253→**268 passed**（+10 委派闸继承 +5 /runs 列表）；ruff 全仓 0；
+  eval_gate exit 0（轨迹 **15/15**，eval_gate 期望同提交升级）；run_eval/
+  compress 产物与批次前对照零漂移；react 真模型冻结产物未触碰。

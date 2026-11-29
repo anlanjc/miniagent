@@ -32,3 +32,26 @@
 - ~~分类是静态声明~~ **已实现（2026-10-28，A8）**：`DynamicRule` 动态判级钩子——按"工具+参数"升级级别（顺序敏感，先命中先生效），内置 `param_contains_rule` 构造器（如 write_file 的 path 含 deploy/prod → WRITE 升级 DANGEROUS）。回归测试 3 项（含顺序敏感性与审计级别），全量 86 绿。
 - confirmer 是同步回调——生产接审批流时应改为挂起+恢复（与 checkpoint 机制天然契合：确认期间落盘，批准后续跑）。
 - `visible_tools` 的隐藏只影响模型可见性——直接 API 调用者仍可经 registry 拿到工具（部署边界：API 层要另外鉴权）。
+
+## 5. 契约：权限闸覆盖全部执行路径（MINI-33，2026-11-29）
+
+工具进入执行只有三条入口，权限闸必须逐条覆盖——这是本文档对 `ToolGate` 的**契约
+声明**（此前 §1~§4 只论证了入口一，入口三曾存在缺口，已闭合）：
+
+| 入口 | 接线 | 覆盖凭证 |
+|---|---|---|
+| ① 本地注册工具 | `Agent(gate=...)`——`_invoke_tool` 在执行前过 `gate.check` | test_permissions 13 项 |
+| ② MCP 桥接远端工具 | 桥进**同一个** ToolRegistry，同走入口一的闸（非旁路） | test_mcp + traj05 |
+| ③ 子 Agent 委派 | `make_subagent_tool(gate=父gate)` / `SupervisorRuntime(gate=...)`——子 Agent 与宿主共享**同一个 gate 对象**（同一审计表 + 同一 confirmer/hub，子层审批请求由父侧端点决议） | test_gate_inheritance 10 项 + traj15 |
+
+- **缺口实录（诚实留痕）**：MINI-33 之前，swarm/supervisor 构造子 Agent 不传 gate
+  ——委派出的子 Agent 绕过权限闸，连"父层藏起来的危险工具"都全量可见可执行，
+  违反本契约。修复 = 委派路径 gate 透传；唯一正确接线是**共享父 gate 对象**——
+  给子 Agent 新建独立 hub 会产生永不可决的审批（无外部决议通道，fail-safe 超时
+  默认拒绝）。
+- **拒绝可见性**：子层 permission_denied 事件不出现在父事件流（委派层审计断链的
+  天然形态）——两个补偿通道：delegate 摘要头带"权限拒绝 N 次"计数（共享审计表
+  窗口统计）+ 共享 gate.audit 侧表（traj15 判分凭此核验恰好 2 条拒绝）。
+- **仍在闸外（如实声明）**：supervisor 的 llm 路由是"选 worker"的编排决策，不执行
+  工具，不受闸约束（worker 的执行面受闸）；工厂产物显式自带的 gate 不被运行时
+  覆盖（`agent.gate = agent.gate or self.gate`，工厂自担）。

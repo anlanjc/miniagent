@@ -2,7 +2,7 @@
 
 > 配套：[README](../README.md)（架构图+评测数字）｜[TAKEOVER](TAKEOVER.md)（重写清单与实验）｜[evals/run_eval.py](../evals/run_eval.py)（三条件对照评测）
 > 本书的代码引用一律用「模块 + 函数/类名」锚点（如 `Agent.run()`、`compress_messages`），**不写行号**——行号会随演进漂移（评审 4.0 MINI-5：旧版行号锚点曾系统性漂移 5~160 行，"逐一核对"承诺不成立，故从根上废除行号引用）；按符号用编辑器检索即可直达。
-> **快照日期：2026-11-29**（三批 MINI-27~30 同步：异步人工审批 ApprovalHub+服务层接线/token 步级归因/轨迹评测 14 条+审批两路径；测试总数 253 以实跑为准，分项见 [EVIDENCE.md](../EVIDENCE.md)）。
+> **快照日期：2026-11-29**（四批 MINI-33~36 同步：委派闸继承——工具三入口覆盖面闭合/轨迹评测 15 条/TAKEOVER §2 实验清账/真模型双模式隔离/GET /runs 历史列表；测试总数 268 以实跑为准，分项见 [EVIDENCE.md](../EVIDENCE.md)）。
 
 ---
 
@@ -14,7 +14,7 @@
 
 **组合叙事**：检索增强（policy-compass）→ 工具编排（askbi）→ **底层引擎（本仓库）** → 评测量化（agenteval）→ 认知记忆（memomind）。miniagent 让你从"框架使用者"升级为"知道框架底下是什么的人"。
 
-**简历一句话版**：不依赖任何 Agent 框架自研 Agent Runtime（253 项测试，实跑口径）：双模式循环（fc 严格 role:"tool" 协议）、@tool 自动 schema、滚动摘要压缩+信息保留检查（对照实验压缩 12/12 vs 硬截断 10/12）、checkpoint 恢复、死循环三道闸、子 Agent 独立预算硬熔断委派、零依赖 MCP Host（远端工具同权限闸/超时/护栏链路，跨仓接入真实 MCP server）、步级耗时+token 双归因（/runs/{id}/trace）、异步人工审批（挂起-决议-恢复，危险工具治理）、运行记录 SQLite 持久化；另有长期记忆集成/权限分级+动态判级/supervisor 拓扑三个扩展（见 docs/ 各 ADR）。
+**简历一句话版**：不依赖任何 Agent 框架自研 Agent Runtime（268 项测试，实跑口径）：双模式循环（fc 严格 role:"tool" 协议）、@tool 自动 schema、滚动摘要压缩+信息保留检查（对照实验压缩 12/12 vs 硬截断 10/12）、checkpoint 恢复、死循环三道闸、子 Agent 独立预算硬熔断委派（委派路径权限闸继承）、零依赖 MCP Host（远端工具同权限闸/超时/护栏链路，跨仓接入真实 MCP server）、步级耗时+token 双归因（/runs/{id}/trace）、异步人工审批（挂起-决议-恢复，危险工具治理）、运行记录 SQLite 持久化（GET /runs 历史列表）；另有长期记忆集成/权限分级+动态判级/supervisor 拓扑三个扩展（见 docs/ 各 ADR）。
 
 ---
 
@@ -25,7 +25,7 @@
 | LLM 接入 | httpx 直连 OpenAI 兼容接口（llm.py 的 `OpenAICompatibleLLM`） | 零 SDK 依赖；SSE 流式解析亲手写一遍（llm.py 的 `OpenAICompatibleLLM.stream`）才懂协议 | `openai` 官方 SDK（屏蔽了协议细节，学习目标下是负资产）、LiteLLM（多供应商路由，本项目只需一个 provider 抽象） |
 | 测试/演示确定性 | MockLLM 脚本队列（llm.py 的 `MockLLM`） | `calls` 记录收到的 messages，可断言"上下文里到底有什么"；注入 `ContextAwareMockLLM`（evals/run_eval.py）还能模拟"信息丢失后模型答错" | 直接调真模型评测（贵、不可复现、CI 不可跑） |
 | 工具 schema | 签名+`typing.get_type_hints` 手写生成（tools.py 的 `_build_parameters`） | 40 行看懂 FC 的 schema 从哪来；支持默认值→required 推导 | pydantic 自动 schema（askbi 已用 pydantic，这里手写是为了教学透明；代价是复杂类型支持有限——`_schema_for` 未知注解回退 string） |
-| 循环编排 | 单循环双模式（core.py 的 `Agent.run`） | react（文本协议）/fc（原生 tool_calls）走同一主循环，300 行内全部行为可审计 | LangGraph StateGraph（能力全但行为黑盒；多节点复杂编排的需求 askbi 已覆盖） |
+| 循环编排 | 单循环双模式（core.py 的 `Agent.run`） | react（文本协议）/fc（原生 tool_calls）走同一主循环，核心三模块 ~1100 行全部行为可审计（全仓 ~3300 行） | LangGraph StateGraph（能力全但行为黑盒；多节点复杂编排的需求 askbi 已覆盖） |
 | 上下文管理 | 字符比例粗估 token（llm.py 的 `estimate_tokens`：CJK 1/字、ASCII 4/字符）+ 滚动摘要压缩（context.py 的 `compress_messages`） | 无离线 tokenizer 依赖；预算控制只需量级正确 | tiktoken（精确但要拉 BPE 词表文件，离线不可用）；文档化误差说明见 `estimate_tokens` 的 docstring |
 | 压缩对照组 | `allow_compression=False` 硬截断模式（`compress_messages` 内分支） | 让"压缩 vs 截断"成为同一代码路径的 A/B 对照，评测才有说服力 | 只实现压缩不实现对照（数字就无从谈起） |
 | checkpoint | SQLite 单表 (run_id, step)→state JSON（memory.py 的 `CheckpointStore`） | 每步快照、按 step 取最新即恢复点；语义透明 | LangGraph checkpointer（serde 生态强但黑盒）、纯 JSON 文件（无 run 索引） |
@@ -44,7 +44,7 @@
 
 | JD/真题原文（来源：interview/mianjing/00 §2-3） | 对应实现 | 面试指路一句话 |
 |---|---|---|
-| Kimi Code JD："**Agent Loop**" | core.py 的 `Agent.run()` 主循环 + `_parse_react` 协议解析 | "我的循环 60 行：压缩→调用→解析→护栏→执行→回填→checkpoint，每步一个事件" |
+| Kimi Code JD："**Agent Loop**" | core.py 的 `Agent.run()` 主循环 + `_parse_react` 协议解析 | "我的循环主干是一个 while 循环（core.py 全模块 ~730 行，含协议解析/串扰容错/写后校验/步级归因账目）：压缩→调用→解析→护栏→执行→回填→checkpoint，每步一个事件" |
 | Kimi Code JD："**Tool Use**" | tools.py 的 `@tool` 装饰器 → `_build_parameters` schema 生成 → `Tool.invoke` 受控执行 | "模型只看到 schema，执行权在宿主：超时/截断/异常包装三道处理" |
 | Kimi Code JD："**Context Engineering**" | context.py 的 `compress_messages` + `check_preserved` | "三层保留+压缩后关键词保留检查，丢失项进事件可重试" |
 | 字节 09-27 真题："Harness 概念" | 整个仓库 = 最小 Harness；core.py 的 AgentEvent 是观测货币 | "模型之外的循环调度/工具执行/上下文管理/错误恢复/观测五件事" |
@@ -150,12 +150,12 @@ swarm.py 回答了"递归不挤爆 token"的完整机制：独立上下文 + 硬
 
 ## 5. 面试讲法与追问防御
 
-**30 秒版**："我自研了一个 1300 行的 Agent 运行时：ReAct 和 Function Calling 双模式走同一条循环，工具 schema 从类型注解自动生成，上下文超预算做滚动摘要压缩并做信息保留检查，外加 checkpoint 续跑、死循环护栏和子 Agent 独立预算硬熔断。171 项测试（实跑口径），12 任务对照实验证明同预算下压缩 12/12 vs 硬截断 10/12；另有记忆工具、权限分级与 supervisor 拓扑三个扩展（各见 ADR）。"
+**30 秒版**："我自研了一个 ~3300 行、零框架依赖的 Agent 运行时/Harness（核心三模块 core/context/guard ~1100 行可审计）：ReAct 和 Function Calling 双模式走同一条循环，工具 schema 从类型注解自动生成，上下文超预算做滚动摘要压缩并做信息保留检查，外加 checkpoint 续跑、死循环三道闸、子 Agent 独立预算硬熔断委派（委派路径权限闸继承）、零依赖 MCP Host、异步人工审批（挂起-决议-恢复）与步级耗时+token 双归因。268 项测试（实跑口径），12 任务对照实验证明同预算下压缩 12/12 vs 硬截断 10/12；**真模型 30 任务双轮 30/30**——首轮 2026-10-29 冻结口径，2026-11-29 在新增 7 个模块后复测一次通过，**复测即回归证据**；另有记忆工具、权限分级与 supervisor 拓扑三个扩展（各见 ADR）。"
 
 **3 分钟版**：README §面试六连答逐条展开，先 Harness 定义 → 压缩方案+数字 → 子 Agent 三机制 → 死循环三道闸 → 双模式取舍 → 归因方法。
 
 **高危追问与答法**：
-1. **"为什么不用 LangGraph？"** → 不是替代是理解：LangGraph 留在两个主项目用（复杂编排需要生态）；本项目要的是行为可预测可审计（300 行看得见每个分支）。给 README §取舍表。
+1. **"为什么不用 LangGraph？"** → 不是替代是理解：LangGraph 留在两个主项目用（复杂编排需要生态）；本项目要的是行为可预测可审计（核心三模块看得见每个分支）。给 README §取舍表。
 2. **"你的压缩评测是 mock 的，真实模型会这样吗？"** → 诚实分层：确定性环境验证的是策略有效性（保留检查机制），真实模型的摘要质量需要配 key 复测——provider 可注入，框架不动。
 3. **"token 估算不准怎么办？"** → 承认粗估（CJK 1/字 ASCII 4/字符），边界是量级正确；精确计费接 tiktoken 是增强不是重构。
 4. **"子 Agent 预算统计漏了 LLM 输入侧？"** → 两层都已补齐（评审 2.0 MA-8）：swarm 子 Agent 注入 GuardConfig(max_total_tokens=budget)——循环顶按真实 tokens_in/out 硬熔断，超预算返回部分结果而不是继续烧；事件 payload 口径保留在报告头作展示账目。
