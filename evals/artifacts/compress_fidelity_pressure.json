@@ -1,0 +1,214 @@
+{
+  "eval": "compress_fidelity_pressure",
+  "date": "2026-11-30",
+  "note": "压力桶（MINI-39，清 compress_fidelity.md 归因③留档窗口）：扫描 summary_max_tokens——重 decoy 组按序装填耗尽预算后 mid/tail 金标先丢；check_preserved 关键词信号的漏报/误报如实落 rows（机械兜底非语义保证）。mock 口径 n=20，不外推；门禁产物 compress_fidelity_ci.json 未触碰。",
+  "budgets": [
+    380,
+    300,
+    220,
+    160
+  ],
+  "rows": [
+    {
+      "summary_max_tokens": 380,
+      "overall_retention": 1.0,
+      "buckets": {
+        "recent": {
+          "retention": 1.0,
+          "total": 20,
+          "hit": 20
+        },
+        "summary/head": {
+          "retention": 1.0,
+          "total": 20,
+          "hit": 20
+        },
+        "summary/mid": {
+          "retention": 1.0,
+          "total": 20,
+          "hit": 20
+        },
+        "summary/tail": {
+          "retention": 1.0,
+          "total": 20,
+          "hit": 20
+        }
+      },
+      "tiers": {
+        "excellent>=0.90": 20,
+        "mid_0.70-0.90": 0,
+        "poor<0.70": 0
+      },
+      "lost_groups": {},
+      "summary_out_max": 337,
+      "preserve_check_signal": {
+        "false_positives": 0,
+        "missed": 0
+      }
+    },
+    {
+      "summary_max_tokens": 300,
+      "overall_retention": 0.95,
+      "buckets": {
+        "recent": {
+          "retention": 1.0,
+          "total": 20,
+          "hit": 20
+        },
+        "summary/head": {
+          "retention": 1.0,
+          "total": 20,
+          "hit": 20
+        },
+        "summary/mid": {
+          "retention": 1.0,
+          "total": 20,
+          "hit": 20
+        },
+        "summary/tail": {
+          "retention": 0.8,
+          "total": 20,
+          "hit": 16
+        }
+      },
+      "tiers": {
+        "excellent>=0.90": 16,
+        "mid_0.70-0.90": 4,
+        "poor<0.70": 0
+      },
+      "lost_groups": {
+        "cf-07": [
+          "false_rate"
+        ],
+        "cf-11": [
+          "diff_cnt"
+        ],
+        "cf-14": [
+          "cvr"
+        ],
+        "cf-17": [
+          "io_wait"
+        ]
+      },
+      "summary_out_max": 297,
+      "preserve_check_signal": {
+        "false_positives": 0,
+        "missed": 0
+      }
+    },
+    {
+      "summary_max_tokens": 220,
+      "overall_retention": 0.9,
+      "buckets": {
+        "recent": {
+          "retention": 1.0,
+          "total": 20,
+          "hit": 20
+        },
+        "summary/head": {
+          "retention": 1.0,
+          "total": 20,
+          "hit": 20
+        },
+        "summary/mid": {
+          "retention": 0.8,
+          "total": 20,
+          "hit": 16
+        },
+        "summary/tail": {
+          "retention": 0.8,
+          "total": 20,
+          "hit": 16
+        }
+      },
+      "tiers": {
+        "excellent>=0.90": 16,
+        "mid_0.70-0.90": 0,
+        "poor<0.70": 4
+      },
+      "lost_groups": {
+        "cf-07": [
+          "hits",
+          "false_rate"
+        ],
+        "cf-11": [
+          "rows",
+          "diff_cnt"
+        ],
+        "cf-14": [
+          "coupon",
+          "cvr"
+        ],
+        "cf-17": [
+          "disk",
+          "io_wait"
+        ]
+      },
+      "summary_out_max": 190,
+      "preserve_check_signal": {
+        "false_positives": 0,
+        "missed": 0
+      }
+    },
+    {
+      "summary_max_tokens": 160,
+      "overall_retention": 0.875,
+      "buckets": {
+        "recent": {
+          "retention": 1.0,
+          "total": 20,
+          "hit": 20
+        },
+        "summary/head": {
+          "retention": 1.0,
+          "total": 20,
+          "hit": 20
+        },
+        "summary/mid": {
+          "retention": 0.8,
+          "total": 20,
+          "hit": 16
+        },
+        "summary/tail": {
+          "retention": 0.7,
+          "total": 20,
+          "hit": 14
+        }
+      },
+      "tiers": {
+        "excellent>=0.90": 14,
+        "mid_0.70-0.90": 2,
+        "poor<0.70": 4
+      },
+      "lost_groups": {
+        "cf-06": [
+          "csat"
+        ],
+        "cf-07": [
+          "hits",
+          "false_rate"
+        ],
+        "cf-10": [
+          "recover_min"
+        ],
+        "cf-11": [
+          "rows",
+          "diff_cnt"
+        ],
+        "cf-14": [
+          "coupon",
+          "cvr"
+        ],
+        "cf-17": [
+          "disk",
+          "io_wait"
+        ]
+      },
+      "summary_out_max": 164,
+      "preserve_check_signal": {
+        "false_positives": 0,
+        "missed": 0
+      }
+    }
+  ]
+}

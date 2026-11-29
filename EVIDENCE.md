@@ -324,3 +324,25 @@ cd miniagent
   未超；react 窗口 ¥0.7563 未动）。key 自 policy-compass/.env 读取，输出零回显。
 - 产物：evals/real_fc_results.json + real_fc_report.md（含 react 参照列）+
   artifacts/real_fc_batch/（逐任务结果文件）；判据与 react 同一 TASKS 表。
+
+## 16. 第五批：可观测性补全 + 压力桶清账（2026-11-30，MINI-39~42，零现金）
+
+- **MINI-40 委派子过程可观测**：core._DELEGATION_SINK ContextVar 缝（父工具执行
+  窗口内 set/reset，finally 防泄漏）——子事件以 type="delegation" 转发进父
+  事件流（SSE/记录/trace 免费获得）；三处上下文传播修复（tools.Tool.invoke 与
+  parallel.run_in_executor 的裸线程不继承 ContextVar，显式 copy_context().run）。
+  三个不变量钉死：子过程细节不进父模型窗口（events≠messages）/幻觉写入防御
+  不受污染（_unbacked_write_claims 只认 tool_call）/零委派零新事件+无泄漏。
+  契约升级：MINI-33"父不可见"→三通道；traj15 forbid 收紧；demo_swarm 场景 3。
+- **MINI-41 runs 记录带任务上下文**：task/生效 mode 列（ALTER TABLE 幂等迁移，
+  旧行如实 NULL）；record_put 4 调用点全传；GET /runs/{id} 与 GET /runs 带出，
+  列表 task 截断 120。
+- **MINI-39 压缩保真压力桶（窗口清账）**：eval_compress --summary-budgets 扫描
+  （单跑路径重构后 SHA 对照零漂移）——380=100% 复现冻结口径；300/220 精确命中
+  重 decoy 四组（各丢 1/2 点）；160 扩大到 6 组；check_preserved 信号漏报 0
+  （"装不下"型丢失该信号可信，同义词盲区属语义型失败形态不混淆）。产物独立
+  compress_fidelity_pressure.json，门禁路径未触碰。
+- **MINI-42 demo_resilience.py**：RetryingLLM 退避 / 不可重试快速失败 /
+  FallbackLLM 切换三场景零网络演示（demo 数 7→8）。
+- **终态**：268→278 绿（+5 委派事件 +5 task/mode 列）；ruff 0；eval_gate exit 0
+  （轨迹 15/15，forbid 收紧后复核）。

@@ -21,6 +21,11 @@
 保留率分档：≥0.90 优 / 0.70~0.90 中 / <0.70 差（按组）。
 
 运行：python scripts/eval_compress.py [--out evals/artifacts/compress_fidelity_baseline.json]
+压力桶（MINI-39，清 compress_fidelity.md 归因③留档窗口）：
+  python scripts/eval_compress.py --summary-budgets 380,300,220,160
+  扫描 summary_max_tokens——预算下探后重 decoy 组按序装填耗尽、mid/tail 金标
+  先丢；产物独立 compress_fidelity_pressure.json（绝不写 --tag ci 门禁路径）；
+  check_preserved 关键词信号的漏报/误报如实落 rows（机械兜底非语义保证）。
 """
 from __future__ import annotations
 
@@ -28,6 +33,7 @@ import argparse
 import json
 import re
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,6 +44,7 @@ from miniagent.llm import LLMResponse, estimate_tokens  # noqa: E402
 
 DATASET = ROOT / "evals" / "compress_fidelity.jsonl"
 DEFAULT_OUT = ROOT / "evals" / "artifacts" / "compress_fidelity_baseline.json"
+PRESSURE_OUT = ROOT / "evals" / "artifacts" / "compress_fidelity_pressure.json"
 
 CFG = ContextConfig(max_tokens=800, keep_recent=2, summary_max_tokens=380)
 SUMMARY_LIMIT = CFG.summary_max_tokens
@@ -89,15 +96,16 @@ def bucket_of(fact: dict, n_messages: int) -> str:
     return f"summary/{fact['loc']}"
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default=str(DEFAULT_OUT))
-    ap.add_argument("--tag", default="baseline",
-                    help="产物标签（baseline=修复前口径 / postfix=修复后口径）")
-    args = ap.parse_args()
+def evaluate(summary_max_tokens: int, tag: str, date: str = "2026-11-18") -> dict:
+    """跑一遍 20 组全评测（summary_max_tokens 可变——MINI-39 压力桶的扫描维度）。
 
+    单跑模式（tag=baseline/postfix/ci）语义与重构前逐字节一致：date 冻结
+    "2026-11-18"（门禁产物零漂移红线）；压力桶模式传真实运行日。
+    """
     groups = [json.loads(line) for line in DATASET.read_text(encoding="utf-8").splitlines() if line.strip()]
-    summarizer = ExtractiveSummarizerLLM(SUMMARY_LIMIT)
+    summarizer = ExtractiveSummarizerLLM(summary_max_tokens)
+    cfg = ContextConfig(max_tokens=CFG.max_tokens, keep_recent=CFG.keep_recent,
+                        summary_max_tokens=summary_max_tokens)
 
     per_group: list[dict] = []
     buckets: dict[str, dict] = {}
@@ -120,7 +128,7 @@ def main() -> None:
             else:
                 raise AssertionError(f"{g['id']}/{f['key']} 压缩前不可答，数据集损坏")
 
-        out, event = compress_messages(messages, summarizer, CFG, keywords=golds)
+        out, event = compress_messages(messages, summarizer, cfg, keywords=golds)
         assert event is not None, f"{g['id']} 预期内触发压缩，实际未触发"
         assert all("压缩兜底" not in k for k in event.dropped_keys), \
             f"{g['id']} 触发 fit 兜底硬丢，归因被污染（调大 max_tokens 或缩短对话）"
@@ -156,18 +164,18 @@ def main() -> None:
         r = pg["retention"]
         tiers["excellent>=0.90" if r >= 0.9 else "mid_0.70-0.90" if r >= 0.7 else "poor<0.70"] += 1
 
-    artifact = {
+    return {
         "eval": "compress_fidelity",
-        "tag": args.tag,
-        "date": "2026-11-18",
+        "tag": tag,
+        "date": date,
         "caliber": (
             "mock only：被测对象为 compress_messages 生产链路本体；摘要器=抽取式摘要模拟"
             "（对齐 SUMMARY_PROMPT 保留口径，预算内按序抽取含事实标志句子）；作答器=抽取式"
             "作答模拟（金标串在压缩后上下文可见即判可答）；保留率=压缩后可答事实点占比。"
             "数字为 mock 模拟器口径，非真模型口径。"
         ),
-        "config": {"max_tokens": CFG.max_tokens, "keep_recent": CFG.keep_recent,
-                   "summary_max_tokens": CFG.summary_max_tokens},
+        "config": {"max_tokens": cfg.max_tokens, "keep_recent": cfg.keep_recent,
+                   "summary_max_tokens": cfg.summary_max_tokens},
         "groups": len(groups),
         "facts": n_facts,
         "pre_compression_retention": round(pre_hits / n_facts, 4),
@@ -183,17 +191,72 @@ def main() -> None:
         },
         "per_group": per_group,
     }
-    Path(args.out).write_text(json.dumps(artifact, ensure_ascii=False, indent=2) + "\n",
-                              encoding="utf-8")
 
-    print(f"[compress_fidelity:{args.tag}] 组={len(groups)} 事实点={n_facts}")
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", default=None,
+                    help="产物路径（缺省：单跑=compress_fidelity_baseline.json / "
+                         "压力桶=compress_fidelity_pressure.json）")
+    ap.add_argument("--tag", default="baseline",
+                    help="产物标签（baseline=修复前口径 / postfix=修复后口径）")
+    ap.add_argument("--summary-budgets", default=None,
+                    help="MINI-39 压力桶：逗号分隔的 summary_max_tokens 扫描序列"
+                         "（如 380,300,220,160）；给出即进入 sweep 模式")
+    args = ap.parse_args()
+    sweep = args.summary_budgets is not None
+    out = args.out or str(PRESSURE_OUT if sweep else DEFAULT_OUT)
+
+    if sweep:
+        budgets = [int(x) for x in args.summary_budgets.split(",") if x.strip()]
+        if not budgets:
+            raise SystemExit("--summary-budgets 为空")
+        rows = []
+        for b in budgets:
+            art = evaluate(b, tag=f"pressure_{b}", date=time.strftime("%Y-%m-%d"))
+            rows.append({
+                "summary_max_tokens": b,
+                "overall_retention": art["overall_retention"],
+                "buckets": art["buckets"],
+                "tiers": art["tiers"],
+                "lost_groups": {pg["id"]: pg["lost"] for pg in art["per_group"] if pg["lost"]},
+                "summary_out_max": max(pg["tokens"]["summary_out"] for pg in art["per_group"]),
+                "preserve_check_signal": {
+                    "false_positives": art["preserve_check_signal"]["false_positive_groups"],
+                    "missed": art["preserve_check_signal"]["missed_groups"],
+                },
+            })
+            print(f"[pressure] summary_budget={b:>4}  总保留率={art['overall_retention']:.2%}  "
+                  f"丢组={list(rows[-1]['lost_groups']) or '无'}  "
+                  f"信号漏报={rows[-1]['preserve_check_signal']['missed']}")
+        artifact = {
+            "eval": "compress_fidelity_pressure",
+            "date": time.strftime("%Y-%m-%d"),
+            "note": "压力桶（MINI-39，清 compress_fidelity.md 归因③留档窗口）：扫描 "
+                    "summary_max_tokens——重 decoy 组按序装填耗尽预算后 mid/tail 金标先丢；"
+                    "check_preserved 关键词信号的漏报/误报如实落 rows（机械兜底非语义保证）。"
+                    "mock 口径 n=20，不外推；门禁产物 compress_fidelity_ci.json 未触碰。",
+            "budgets": budgets,
+            "rows": rows,
+        }
+        Path(out).write_text(json.dumps(artifact, ensure_ascii=False, indent=2) + "\n",
+                             encoding="utf-8")
+        print(f"  产物: {out}（--tag ci 门禁路径未触碰）")
+        return
+
+    artifact = evaluate(SUMMARY_LIMIT, tag=args.tag)
+    Path(out).write_text(json.dumps(artifact, ensure_ascii=False, indent=2) + "\n",
+                         encoding="utf-8")
+
+    print(f"[compress_fidelity:{args.tag}] 组={artifact['groups']} 事实点={artifact['facts']}")
     print(f"  压缩前保留率={artifact['pre_compression_retention']:.2%}（应 100%）")
     print(f"  压缩后总体保留率={artifact['overall_retention']:.2%}")
     for k, v in artifact["buckets"].items():
         print(f"  桶 {k}: {v['retention']:.2%}（{v['hit']}/{v['total']}）")
-    print(f"  分档: {tiers}")
-    print(f"  保留检查信号: 误报 {len(dropped_keys_false_positives)} 条 / 漏报 {len(dropped_keys_missed)} 条")
-    print(f"  产物: {args.out}")
+    print(f"  分档: {artifact['tiers']}")
+    print(f"  保留检查信号: 误报 {artifact['preserve_check_signal']['false_positive_groups']} 条 / "
+          f"漏报 {artifact['preserve_check_signal']['missed_groups']} 条")
+    print(f"  产物: {out}")
 
 
 if __name__ == "__main__":
