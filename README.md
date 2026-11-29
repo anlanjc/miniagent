@@ -58,6 +58,7 @@ python -m venv .venv
 .venv/Scripts/python examples/demo_tools.py            # 多工具任务
 .venv/Scripts/python examples/demo_context.py          # 触发上下文压缩
 .venv/Scripts/python examples/demo_swarm.py            # 子 Agent 委派
+.venv/Scripts/python examples/demo_resilience.py       # 韧性组合子：重试/快速失败/故障切换
 .venv/Scripts/python examples/demo_mcp.py              # 跨仓闭环：接 askbi 的真实 MCP server
 .venv/Scripts/python serve.py                          # 控制台 + SSE 流式 + trace 归因面板（浏览器演示，端口 8780）
 .venv/Scripts/python evals/run_eval.py                 # 三条件对照评测
@@ -153,7 +154,7 @@ miniagent/
 ├── miniagent/          # 包：core/llm/tools/context/guard/memory/swarm/supervisor/
 │                       #      permissions/parallel/api/memory_tool/mcp_client
 ├── tests/              # 268 项测试（全 mock，无网络；MCP 含真子进程 stdio 往返）
-├── examples/           # 7 个确定性 demo + real_smoke.py（配 key 跑真模型）
+├── examples/           # 8 个确定性 demo + real_smoke.py（配 key 跑真模型）
 ├── evals/              # 12 任务 × 3 条件对照评测 + 压缩保真度评测 + eval_results.json
 ├── static/             # 单文件控制台页（SSE 流式渲染）
 └── docs/TAKEOVER.md    # 接手指南：白板重写清单/必做实验/原创扩展
