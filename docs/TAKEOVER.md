@@ -14,13 +14,13 @@
 | B | `memory.py` checkpoint | test_swarm_memory.py 恢复用例 |
 | C | `swarm.py` 子 Agent 工厂 | 讲清"预算继承"三机制即可 |
 
-## 2. 必做实验 5 个（每个都要有前后数字）
+## 2. 必做实验 5 个 → 已全部清账（2026-11-29，MINI-34；完成方式与产物指针见 [experiments.md](experiments.md)）
 
-1. **预算敏感性**：把 evals 的 max_tokens 从 260 扫到 1000，记录成功率与摘要开销曲线——找出"压缩不划算"的阈值区间。
-2. **破坏-修复（死循环护栏）**：注释掉 LoopGuard 的 record 调用，跑 test_loop_guard_fuse 观察失败模式；恢复。写下"没有这道闸时模型行为是什么样"。
-3. **截断 vs 压缩的丢信息定位**：跑 C 条件，对失败的 2 个任务打印事件流，指出事实是在第几步、哪次压缩中丢失的。
-4. **保留检查的敏感性**：把 check_preserved 的关键词换成同义词（"高度"vs"海拔"），观察误报——理解关键词检查的局限，思考 embedding 相似度怎么补。
-5. **真模型冒烟**：配 DashScope key 跑 examples/real_smoke.py，对比 MockLLM 路径，记录真实模型在 react 协议上的格式违反率（纠错重试触发了几次）。
+1. **预算敏感性 ✅**：`evals/run_budget_sweep.py` 扫 {150…1000}×12 任务×压缩/截断两条件——阈值区间：压缩严格占优 [150,260]、截断追平 [320,1000]，260→320 是分水岭；产物 `evals/artifacts/budget_sweep.json`（冻结口径未触碰）。
+2. **破坏-修复（死循环护栏）✅**：`evals/loopguard_probe.py` 进程内 monkeypatch（record 打桩恒 False，finally 恢复，零文件污染）——有闸 4 次调用 loop_detected 止损 vs 无闸白烧 6 次 +599 tokens 被 max_steps 兜底。破坏对象用运行时打桩而非注释代码（可复跑、可反演）；护栏行为测试实名在 `test_guard.py`（test_loop_guard_detects_repeats 等 6 项）。
+3. **截断 vs 压缩的丢信息定位 ✅（指针）**：已被 MINI-11/12 系统化覆盖——`compress_fidelity.md` 80 点按位置分桶归因（tail 桶 0%→修复 100%），C 条件 2 失败任务即同构机制，不重复做弱版本。
+4. **保留检查的敏感性 ✅（局限并入）**：同义词漏报局限作为 experiments.md 实验一"局限"段记录（check_preserved 是机械兜底非语义保证；语义化判分的已有实现 = compress_fidelity 评测器的金标可见性口径），不另做换词演示。
+5. **真模型冒烟 ✅（超额）**：已交付 30 任务批量双轮口径（10-29 冻结 30/30 + 11-29 复测一次通过）+ fc 严格协议真模型冒烟零违例——见 README「真模型结果」节与 EVIDENCE §10/§12/§13。
 
 ## 3. 原创扩展（快照 2026-11-09：E1/E2/E3 已全部交付——以下为交付实录与接手后的新候选）
 

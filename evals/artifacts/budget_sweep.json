@@ -1,0 +1,185 @@
+{
+  "meta": {
+    "points": [
+      150,
+      200,
+      260,
+      320,
+      400,
+      500,
+      700,
+      1000
+    ],
+    "tasks_per_condition": 12,
+    "note": "全 mock 确定性口径；n=12，结论仅适用本任务集（不外推）；两条件均 keep_recent=2，压缩条件=ContextConfig 缺省开压缩，截断条件=allow_compression=False"
+  },
+  "rows": [
+    {
+      "budget": 150,
+      "compression": {
+        "condition": "B_滚动摘要压缩",
+        "success": "12/12",
+        "success_rate": 1.0,
+        "total_tokens_in": 16654,
+        "summary_tokens": 6006,
+        "compression_fired": 12
+      },
+      "truncate": {
+        "condition": "C_硬截断",
+        "success": "10/12",
+        "success_rate": 0.8333,
+        "total_tokens_in": 15547,
+        "summary_tokens": 0,
+        "compression_fired": 12
+      }
+    },
+    {
+      "budget": 200,
+      "compression": {
+        "condition": "B_滚动摘要压缩",
+        "success": "12/12",
+        "success_rate": 1.0,
+        "total_tokens_in": 16654,
+        "summary_tokens": 6006,
+        "compression_fired": 12
+      },
+      "truncate": {
+        "condition": "C_硬截断",
+        "success": "10/12",
+        "success_rate": 0.8333,
+        "total_tokens_in": 15547,
+        "summary_tokens": 0,
+        "compression_fired": 12
+      }
+    },
+    {
+      "budget": 260,
+      "compression": {
+        "condition": "B_滚动摘要压缩",
+        "success": "12/12",
+        "success_rate": 1.0,
+        "total_tokens_in": 12990,
+        "summary_tokens": 4112,
+        "compression_fired": 12
+      },
+      "truncate": {
+        "condition": "C_硬截断",
+        "success": "10/12",
+        "success_rate": 0.8333,
+        "total_tokens_in": 11578,
+        "summary_tokens": 0,
+        "compression_fired": 12
+      }
+    },
+    {
+      "budget": 320,
+      "compression": {
+        "condition": "B_滚动摘要压缩",
+        "success": "12/12",
+        "success_rate": 1.0,
+        "total_tokens_in": 13149,
+        "summary_tokens": 3468,
+        "compression_fired": 12
+      },
+      "truncate": {
+        "condition": "C_硬截断",
+        "success": "12/12",
+        "success_rate": 1.0,
+        "total_tokens_in": 12479,
+        "summary_tokens": 0,
+        "compression_fired": 12
+      }
+    },
+    {
+      "budget": 400,
+      "compression": {
+        "condition": "B_滚动摘要压缩",
+        "success": "12/12",
+        "success_rate": 1.0,
+        "total_tokens_in": 13586,
+        "summary_tokens": 1364,
+        "compression_fired": 12
+      },
+      "truncate": {
+        "condition": "C_硬截断",
+        "success": "12/12",
+        "success_rate": 1.0,
+        "total_tokens_in": 12479,
+        "summary_tokens": 0,
+        "compression_fired": 12
+      }
+    },
+    {
+      "budget": 500,
+      "compression": {
+        "condition": "B_滚动摘要压缩",
+        "success": "12/12",
+        "success_rate": 1.0,
+        "total_tokens_in": 13586,
+        "summary_tokens": 1364,
+        "compression_fired": 12
+      },
+      "truncate": {
+        "condition": "C_硬截断",
+        "success": "12/12",
+        "success_rate": 1.0,
+        "total_tokens_in": 12479,
+        "summary_tokens": 0,
+        "compression_fired": 12
+      }
+    },
+    {
+      "budget": 700,
+      "compression": {
+        "condition": "B_滚动摘要压缩",
+        "success": "12/12",
+        "success_rate": 1.0,
+        "total_tokens_in": 23918,
+        "summary_tokens": 0,
+        "compression_fired": 0
+      },
+      "truncate": {
+        "condition": "C_硬截断",
+        "success": "12/12",
+        "success_rate": 1.0,
+        "total_tokens_in": 23918,
+        "summary_tokens": 0,
+        "compression_fired": 0
+      }
+    },
+    {
+      "budget": 1000,
+      "compression": {
+        "condition": "B_滚动摘要压缩",
+        "success": "12/12",
+        "success_rate": 1.0,
+        "total_tokens_in": 23918,
+        "summary_tokens": 0,
+        "compression_fired": 0
+      },
+      "truncate": {
+        "condition": "C_硬截断",
+        "success": "12/12",
+        "success_rate": 1.0,
+        "total_tokens_in": 23918,
+        "summary_tokens": 0,
+        "compression_fired": 0
+      }
+    }
+  ],
+  "thresholds": {
+    "截断追平压缩的预算点": [
+      320,
+      400,
+      500,
+      700,
+      1000
+    ],
+    "压缩严格占优的预算点": [
+      150,
+      200,
+      260
+    ],
+    "压缩全程占优": false
+  }
+}
