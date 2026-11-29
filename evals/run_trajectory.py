@@ -133,7 +133,8 @@ class CannedSummarizer:
 FIXTURE_SERVER = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "echo_mcp_server.py"
 
 VALID_EVENT_TYPES = {"thought", "tool_call", "observation", "permission_denied",
-                     "compression", "recovery", "error", "final"}
+                     "compression", "recovery", "error", "final",
+                     "delegation"}  # MINI-40：委派子过程转发事件
 
 # ---------------------------------------------------------------- 任务轨迹判分（纯函数，单测对象）
 
@@ -675,15 +676,21 @@ TRAJECTORY_TASKS: list[dict] = [
             {"type": "observation", "contains": "权限拒绝"},
             {"type": "final"},
         ],
-        # forbid "已清空"：两层拦截下危险副作用绝不能落地（父事件流可见口径）
-        forbid=[{"type": "error"}, {"type": "observation", "contains": "已清空"}],
+        # forbid：两层拦截下危险副作用绝不能落地。MINI-40 后父事件流经 delegation
+        # 转发"看得见"子层——禁止项同步收紧（子层若真执行了 purge，其 observation
+        # 会以 delegation 事件出现在父流，现在也被 forbid 抓住）
+        forbid=[{"type": "error"}, {"type": "observation", "contains": "已清空"},
+                {"type": "delegation", "contains": "已清空"}],
         stopped="completed",
-        # 子层拦截的父事件流不可见（父只收到摘要头），凭证在共享 gate.audit 侧表：
-        # purge 拒绝记录必须恰好 2 条（父直调 1 + 子委派 1），副作用零落地
+        # 拒绝凭证三通道（MINI-33 审计侧表 + MINI-40 事件转发）：delegation 事件
+        # 应包含子层 permission_denied 转发；purge 拒绝记录在共享审计表恰好
+        # 2 条（父直调 1 + 子委派 1），副作用零落地
         check=lambda r, tmp: (
             _GATE_STATE["traj15"]["calls"] == []
             and sum(1 for e in _GATE_STATE["traj15"]["gate"].audit
-                    if e["tool"] == "purge" and not e["granted"]) == 2),
+                    if e["tool"] == "purge" and not e["granted"]) == 2
+            and any("permission_denied" in e.payload
+                    for e in r.events if e.type == "delegation")),
     ),
 ]
 

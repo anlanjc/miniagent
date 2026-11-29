@@ -7,8 +7,10 @@
    （fail-safe 超时默认拒绝）——test_swarm_shared_hub_* 是这条的反模式守卫。
 2. 缺省 gate=None 零行为变化（既有调用点位置兼容）。
 3. supervisor 工厂产物 `agent.gate = agent.gate or self.gate`——不覆盖工厂显式 gate。
-4. 子层拦截的父事件流不可见（父只收到摘要头），"权限拒绝 N 次"计数 + 共享审计表
-   是子层凭证对父可见的唯一通道。
+4. 子层拦截凭证对父可见的三通道（MINI-33 起两点，MINI-40 增第三点）：
+   摘要头"权限拒绝 N 次"计数 + 共享审计表 + delegation 事件转发（子层
+   permission_denied 事件以 type="delegation" 进父事件流——可观测但不进父
+   模型窗口，父流内不存在裸 type="permission_denied" 的子层事件）。
 """
 import threading
 import time
@@ -77,9 +79,12 @@ def test_swarm_gate_blocks_dangerous_in_child():
     assert calls == []                       # 子层的 purge 被拒，副作用零落地
     obs = [e for e in result.events if e.type == "observation"]
     assert any("权限拒绝" in e.payload for e in obs)   # 计数进摘要头（父可见）
-    # 父事件流看不到子层 permission_denied（委派层审计断链的根源——这正是
-    # 摘要头计数要补的洞）；子层凭证在共享审计表
+    # MINI-40 后：子层事件以 delegation 类型转发进父流（可观测），但不存在裸
+    # permission_denied 类型的子层事件（delegation 载荷携带转发前缀）；子层
+    # 拒绝凭证同时在共享审计表
     assert all(e.type != "permission_denied" for e in result.events)
+    assert any(e.type == "delegation" and "permission_denied" in e.payload
+               for e in result.events)
     denied = [e for e in gate.audit if e["tool"] == "purge" and not e["granted"]]
     assert len(denied) == 1                  # 凭证在共享审计表（子层那条）
 

@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import re
 import threading
@@ -79,11 +80,23 @@ CLAIM_WRITE_RE = re.compile(
 CLAIM_VERIFY_MAX_RETRIES = 2
 FC_JSON_MAX_CALLS = 10  # 单条串扰 JSON 解析出的工具请求数上限（防幻觉批调用）
 
+# MINI-40（委派子过程可观测）：委派执行窗口对子 Agent 事件开放的转发缝。
+# swarm.make_subagent_tool 在子 Agent 上追加的转发 tracer 从这里取回调，把子事件
+# 以 "delegation" 类型转发进父 run 的事件流（经 _emit → tracers → SSE/记录/trace
+# 全链免费获得）。关键语义：**只进事件流，不进父模型窗口**（events≠messages，
+# swarm 设计原则 3 不破）；幻觉写入防御不受污染（_unbacked_write_claims 只认
+# type=="tool_call"，子 Agent 的写文件凭证不会被误用作父 final 的背书）。
+# 作用域：仅在父工具执行窗口内可见（_execute_tool 串行窗 / fc 并行批窗，
+# asyncio.run_in_executor 拷贝上下文 → 池线程内同样可读）；窗口外为 None =
+# 零委派零行为变化。delegation 事件不计入父 token 账目（记账走 LLMResponse usage）。
+_DELEGATION_SINK: "contextvars.ContextVar[Callable | None]" = contextvars.ContextVar(
+    "miniagent_delegation_sink", default=None)
+
 
 @dataclass
 class AgentEvent:
     """循环的每一步动作都变成事件：SSE 流式与 trace 的统一货币。"""
-    type: str          # thought / tool_call / observation / permission_denied / compression / final / error / recovery
+    type: str          # thought / tool_call / observation / permission_denied / compression / final / error / recovery / delegation（MINI-40 委派子过程转发）
     payload: str
     step: int
     ts: float = field(default_factory=time.time)
@@ -358,7 +371,16 @@ class Agent:
         （让模型看到错误并自行纠正，而不是整个循环崩掉）。"""
         self._emit(events, "tool_call",
                    f"{req.name} {json.dumps(req.arguments, ensure_ascii=False)}", step, messages)
-        observation, etype = self._invoke_tool(req)
+        # MINI-40：串行路径的委派转发窗口——子 Agent（在 tool.invoke 内同步运行）
+        # 的事件经 sink 以 "delegation" 类型进本 run 事件流；finally 保证异常路径
+        # 也不泄漏（ContextVar.set 会留在当前上下文，必须显式 reset）
+        token = _DELEGATION_SINK.set(
+            lambda ev: self._emit(events, "delegation",
+                                  f"[子Agent] {ev.type}: {ev.payload}", ev.step, messages))
+        try:
+            observation, etype = self._invoke_tool(req)
+        finally:
+            _DELEGATION_SINK.reset(token)
         self._emit(events, etype, observation, step, messages)
         return observation
 
@@ -665,13 +687,24 @@ class Agent:
                     self._emit(events, "tool_call",
                                f"{req.name} {json.dumps(req.arguments, ensure_ascii=False)}",
                                step, messages)
-                outcomes = asyncio.run(
-                    execute_tools_async(
-                        batch,
-                        partial(self._invoke_tool, timeout=cfg.parallel_tools.timeout),
-                        cfg.parallel_tools,
+                # MINI-40：并行批的委派转发窗口——ContextVar 经 run_in_executor
+                # 的上下文拷贝传播进池线程（_invoke_tool 在池线程内运行），池内
+                # 子 Agent 事件同样可转发；messages/step 以默认参绑定批启动时刻
+                # 的快照（批内不再演进，语义等价且过 B023 晚绑定告警）
+                sink = lambda ev, _m=messages: self._emit(    # noqa: E731
+                    events, "delegation",
+                    f"[子Agent] {ev.type}: {ev.payload}", ev.step, _m)
+                token = _DELEGATION_SINK.set(sink)
+                try:
+                    outcomes = asyncio.run(
+                        execute_tools_async(
+                            batch,
+                            partial(self._invoke_tool, timeout=cfg.parallel_tools.timeout),
+                            cfg.parallel_tools,
+                        )
                     )
-                )
+                finally:
+                    _DELEGATION_SINK.reset(token)
                 if cfg.mode == "react":
                     # react 消息镜像（ADR-9 补记）：回灌模型的真实文本而非合成的 FC JSON——
                     # 消息史不再"教"模型 FC 格式（串扰的深层根因）

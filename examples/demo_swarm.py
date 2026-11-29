@@ -2,6 +2,8 @@
 
 场景 2（MINI-33）：委派闸继承——子 Agent 共享父权限闸，子层危险调用被拒后
 拒绝计数随摘要头回传父层（审计链在委派层不断链）。
+场景 3（MINI-40）：委派子过程可观测——子事件以 delegation 类型转发进父事件流
+（"看得见但不进父窗口"：可观测与上下文不污染并存）。
 
 python examples/demo_swarm.py
 """
@@ -85,6 +87,25 @@ def main() -> None:
     print("共享审计表（子层拒绝也留痕，委派层不断链）：")
     for e in gate.audit:
         print(f"  tool={e['tool']} granted={e['granted']} reason={e['reason']}")
+
+    # ---- 场景 3（MINI-40）：委派子过程可观测——"看得见但不进父窗口" ----
+    print("\n=== 场景 3：委派子过程事件转发（delegation 事件）===")
+    obs_subagent = make_subagent_tool(
+        MockLLM([react_step("查询", "lookup", {"keyword": "python"}),
+                 react_final("子任务查到 1991")]),
+        tools=ToolRegistry([lookup]), budget_tokens=1200)
+    obs_parent = Agent(
+        MockLLM([react_step("委派", "delegate_subtask", {"subtask": "查 Python 发布年份"}),
+                 react_final("父收到摘要")]),
+        ToolRegistry([obs_subagent]),
+        AgentConfig(mode="react", tool_timeouts=delegate_tool_timeouts()))
+    result3 = obs_parent.run("委派查询任务")
+
+    print("父事件流（子过程事件以 [子Agent] 前缀的 delegation 类型转发进来）：")
+    for ev in result3.events:
+        print(f"  [{ev.type}] {ev.payload[:90]}")
+    print("说明：子过程全程可观测（SSE/记录/trace 同链路可见），但子事件载荷")
+    print("与子 thought 原文不进父模型窗口——只有摘要化的最终结果回传父上下文。")
 
 
 if __name__ == "__main__":

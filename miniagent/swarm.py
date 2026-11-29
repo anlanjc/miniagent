@@ -23,11 +23,15 @@ MINI-33（权限闸覆盖面审计）：委派路径补齐权限闸继承——`
 没有外部决议通道，其挂起的审批永不可决（fail-safe 超时默认拒绝）。缺省 gate=None
 零行为变化（兼容既有调用点）。子层拒绝凭证此前只留在子事件流里（父事件流看不到
 子 permission_denied），现摘要头带"权限拒绝 N 次"计数——审计链在委派层不断链。
+
+MINI-40（委派子过程可观测）：父工具执行窗口内，子事件经 core._DELEGATION_SINK
+缝以 "delegation" 类型转发进父 run 的事件流（SSE/记录/trace 全链可见）——
+"看得见但不进父窗口"：子过程可观测与上下文不污染并存，本模块原则 3 不破。
 """
 from __future__ import annotations
 
 from .context import ContextConfig
-from .core import Agent, AgentConfig
+from .core import _DELEGATION_SINK, Agent, AgentConfig
 from .guard import GuardConfig
 from .llm import LLMProvider, estimate_tokens
 from .tools import Tool, ToolRegistry
@@ -83,6 +87,15 @@ def make_subagent_tool(
         def budget_tracer(event, messages):
             spent["tokens"] += estimate_tokens(event.payload)
 
+        # MINI-40：委派子过程可观测——父工具执行窗口内（core._DELEGATION_SINK）
+        # 有转发缝时，子事件以 "delegation" 类型转发进父 run 的事件流
+        # （SSE/记录/trace 免费获得）。只进事件流不进父模型窗口；sink 为 None
+        # （缺省/窗口外）时不追加，零行为变化。
+        child_tracers = [budget_tracer]
+        sink = _DELEGATION_SINK.get()
+        if sink is not None:
+            child_tracers.append(lambda event, messages: sink(event))
+
         child = Agent(
             llm=llm,
             registry=child_registry,
@@ -90,7 +103,7 @@ def make_subagent_tool(
                 context=ContextConfig(max_tokens=budget_tokens),
                 guard=GuardConfig(max_total_tokens=budget_tokens, max_steps=max_steps),
             ),
-            tracers=[budget_tracer],
+            tracers=child_tracers,
             gate=gate,
         )
 

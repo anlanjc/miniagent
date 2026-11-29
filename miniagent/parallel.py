@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import contextvars
 from dataclasses import dataclass, field
+from functools import partial
 
 from .llm import ToolCallReq
 
@@ -72,8 +74,14 @@ async def execute_tools_async(
     async def one(req: ToolCallReq) -> ToolOutcome:
         async with sem:
             try:
+                # MINI-40：run_in_executor 不拷贝上下文（asyncio.to_thread 才拷）——
+                # 显式 copy_context().run 把父线程的 ContextVar（委派转发缝
+                # core._DELEGATION_SINK）带进池线程，并行批内的子 Agent 事件
+                # 同样可转发；拷贝的是进入批时的快照，语义与串行窗口一致
+                ctx = contextvars.copy_context()
                 result = await asyncio.wait_for(
-                    loop.run_in_executor(pool, invoke, req), timeout=config.timeout
+                    loop.run_in_executor(pool, partial(ctx.run, invoke, req)),
+                    timeout=config.timeout,
                 )
                 if isinstance(result, tuple):
                     observation, etype = result

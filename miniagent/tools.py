@@ -5,10 +5,12 @@ Function Calling 的地基：模型只看到 schema，执行权永远在宿主�
 from __future__ import annotations
 
 import concurrent.futures
+import contextvars
 import inspect
 import json
 import re
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, get_args, get_origin, get_type_hints
 
@@ -97,7 +99,12 @@ class Tool:
         """
         try:
             pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-            future = pool.submit(self.fn, **dict(arguments))
+            # MINI-40：裸线程不继承 ContextVar——显式携带调用方上下文快照执行
+            # 工具函数（委派转发缝 core._DELEGATION_SINK 等在工具内可读）。
+            # 拷贝的是 submit 时的快照：超时被放弃的孤儿线程持有的也是这份快照
+            # （不追踪调用方后续变化，语义与"放弃等待"一致）。
+            ctx = contextvars.copy_context()
+            future = pool.submit(ctx.run, partial(self.fn, **dict(arguments)))
             result = future.result(timeout=timeout)
         except ToolError:
             raise

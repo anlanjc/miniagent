@@ -49,9 +49,12 @@
   违反本契约。修复 = 委派路径 gate 透传；唯一正确接线是**共享父 gate 对象**——
   给子 Agent 新建独立 hub 会产生永不可决的审批（无外部决议通道，fail-safe 超时
   默认拒绝）。
-- **拒绝可见性**：子层 permission_denied 事件不出现在父事件流（委派层审计断链的
-  天然形态）——两个补偿通道：delegate 摘要头带"权限拒绝 N 次"计数（共享审计表
-  窗口统计）+ 共享 gate.audit 侧表（traj15 判分凭此核验恰好 2 条拒绝）。
+- **拒绝可见性**：MINI-33 起两个补偿通道——delegate 摘要头带"权限拒绝 N 次"
+  计数（共享审计表窗口统计）+ 共享 gate.audit 侧表（traj15 判分凭此核验恰好
+  2 条拒绝）；MINI-40 增第三通道——子层事件以 type="delegation" 转发进父事件流
+  （"看得见但不进父窗口"：可观测与上下文不污染并存，子层 permission_denied
+  载荷对父可见，父流内不存在裸 permission_denied 类型的子层事件）。traj15
+  forbid 同步收紧：子层若真执行了危险工具，其 delegation 转发也被禁止项抓住。
 - **仍在闸外（如实声明）**：supervisor 的 llm 路由是"选 worker"的编排决策，不执行
   工具，不受闸约束（worker 的执行面受闸）；工厂产物显式自带的 gate 不被运行时
   覆盖（`agent.gate = agent.gate or self.gate`，工厂自担）。
