@@ -22,12 +22,25 @@
   .seg-llm { background: #e8f0fe; } .seg-tools { background: #f0f7f0; } .seg-compress { background: #f3e5f5; }
   #trace table { width: 100%; border-collapse: collapse; font-size: .82rem; margin-top: .6rem; }
   #trace td, #trace th { border-bottom: 1px solid #eee; padding: .25rem .4rem; text-align: left; }
+  /* MINI-44：历史运行面板（GET /runs 列表 + 点击回放明细/trace） */
+  #history { border: 1px solid #ddd; border-radius: 8px; padding: 1rem; margin-top: 1rem; display: none; }
+  #history h3 { margin: 0 0 .6rem; font-size: 1rem; }
+  #history table { width: 100%; border-collapse: collapse; font-size: .82rem; }
+  #history td, #history th { border-bottom: 1px solid #eee; padding: .3rem .4rem; text-align: left; cursor: pointer; }
+  #history tr:hover { background: #f5f8ff; }
+  .status-completed { color: #2e7d32; } .status-error { color: #c62828; } .status-running { color: #ef6c00; }
 </style>
 </head>
 <body>
 <h2>miniagent 控制台</h2>
-<div class="row"><input id="task" placeholder="输入任务，如：把 2 和 40 相加"><button onclick="run()">运行</button></div>
+<div class="row"><input id="task" placeholder="输入任务，如：把 2 和 40 相加"><button onclick="run()">运行</button>
+<button onclick="toggleHistory()">历史运行</button></div>
 <div id="log"></div>
+<div id="history">
+  <h3>历史运行（GET /runs，内存热条目 + 档案库合并）</h3>
+  <div id="history-note" style="font-size:.8rem;color:#666;"></div>
+  <table id="history-table"></table>
+</div>
 <div id="trace">
   <h3>耗时归因（/runs/<span id="trace-run-id"></span>/trace）</h3>
   <div id="trace-summary"></div>
@@ -121,6 +134,56 @@ async function renderTrace(runId) {
   }
   const panel = document.getElementById('trace');
   panel.style.display = 'block';
+}
+
+// MINI-44：历史运行面板——列表（内存 LRU 在前 + 档案库合并）+ 点击回放明细与 trace。
+// "重启后历史运行查得到"（MINI-15/36）与"查得出哪次跑的什么"（MINI-41 task/mode 列）的可见面。
+async function toggleHistory() {
+  const panel = document.getElementById('history');
+  if (panel.style.display === 'block') { panel.style.display = 'none'; return; }
+  const resp = await fetch('/runs?limit=20');
+  const body = await resp.json();
+  const note = document.getElementById('history-note');
+  note.textContent = `count=${body.count} limit=${body.limit}`
+    + (body.archive_max_rows ? ` · 档案 FIFO 上限 ${body.archive_max_rows}（持久化≠无限留存）` : '')
+    + ' · 点击任一行回放该次运行的事件与归因';
+  const table = document.getElementById('history-table');
+  table.innerHTML = '<tr><th>run_id</th><th>状态</th><th>mode</th><th>任务</th><th>来源</th></tr>';
+  for (const r of body.runs) {
+    const row = table.insertRow();
+    const task = r.task || '（旧记录无任务字段）';
+    row.innerHTML = `<td>${r.run_id}</td><td class="status-${r.status}">${r.status}</td>`
+      + `<td>${r.mode || '—'}</td><td>${escapeHtml(task)}</td><td>${r.source}</td>`;
+    row.onclick = () => loadRun(r.run_id);
+  }
+  panel.style.display = 'block';
+}
+
+function escapeHtml(s) {
+  return s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+// 回放：清空日志区，按存储事件序渲染（含 delegation 子过程事件），并拉 trace 归因
+async function loadRun(rid) {
+  const resp = await fetch(`/runs/${rid}`);
+  if (!resp.ok) return;
+  const detail = await resp.json();
+  runId = rid;
+  const log = document.getElementById('log');
+  log.innerHTML = '';
+  const head = document.createElement('div');
+  head.className = 'ev final';
+  head.textContent = `【回放 ${rid}】任务：${detail.task || '（无记录）'} · 状态 ${detail.status}`
+    + (detail.stopped_reason ? ` · ${detail.stopped_reason}` : '')
+    + (detail.mode ? ` · mode=${detail.mode}` : '');
+  log.appendChild(head);
+  for (const ev of detail.events || []) {
+    const div = document.createElement('div');
+    div.className = 'ev ' + (ev.type || '');
+    div.textContent = `[${ev.type}] ${ev.payload || ''}`;
+    log.appendChild(div);
+  }
+  await renderTrace(rid);
 }
 </script>
 </body>
