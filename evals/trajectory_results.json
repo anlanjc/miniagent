@@ -475,12 +475,12 @@
           "contains": "delegate_subtask"
         },
         {
-          "index": 10,
+          "index": 11,
           "type": "observation",
           "contains": "权限拒绝"
         },
         {
-          "index": 12,
+          "index": 13,
           "type": "final"
         }
       ],
