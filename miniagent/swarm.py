@@ -31,7 +31,7 @@ MINI-40（委派子过程可观测）：父工具执行窗口内，子事件经 
 from __future__ import annotations
 
 from .context import ContextConfig
-from .core import _DELEGATION_SINK, Agent, AgentConfig
+from .core import _DELEGATION_SINK, Agent, AgentConfig, AgentEvent
 from .guard import GuardConfig
 from .llm import LLMProvider, estimate_tokens
 from .tools import Tool, ToolRegistry
@@ -116,6 +116,16 @@ def make_subagent_tool(
         denied = 0
         if gate is not None:
             denied = sum(1 for e in gate.audit[audit_before:] if not e.get("granted"))
+
+        # MINI-43：子 token 真实账目终局事件——摘要头的"实耗"是事件负载估算口径
+        # （budget_tracer），真实 usage（result.tokens_in/out）经 delegation 转发
+        # 缝发一条 tokens 终局事件，服务层聚合进 run 记录 sub_tokens（多 Agent
+        # 成本观测闭环："这次 run 一共烧了多少，其中子 Agent 占多少"）。窗口外
+        # sink=None 时静默跳过（零行为变化）。
+        if sink is not None:
+            sink(AgentEvent(type="tokens",
+                            payload=f"in={result.tokens_in} out={result.tokens_out}",
+                            step=result.steps))
 
         summary = result.final or (
             f"[子任务未完成] 已推进 {result.steps} 步，最后事件: "

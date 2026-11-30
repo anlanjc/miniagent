@@ -352,6 +352,25 @@ def create_app(
                 if hub is not None:
                     # MINI-28：审批审计随 run 落册（GET /runs/{id} 经 tokens 键自动带出）
                     tokens_record["approvals"] = list(hub.log)
+                # MINI-43：子 Agent token 真实账目聚合——swarm 在委派终局发的
+                # delegation 事件（"[子Agent] tokens: in=X out=Y"）按真实 usage
+                # 求和；多 Agent run 的总账可拆分（"这次 run 烧了多少、其中
+                # 子 Agent 占多少"）。解析失败的事件静默跳过（诚实边界：账目
+                # 以事件流为准，事件缺失=账目缺席，不谎报 0）
+                sub_tokens = {"in": 0, "out": 0, "delegations": 0}
+                for e in result.events:
+                    if e.type == "delegation" and "[子Agent] tokens: in=" in e.payload:
+                        try:
+                            body = e.payload.split("[子Agent] tokens: ", 1)[1]
+                            pair = {k: int(v) for k, v in
+                                    (kv.split("=") for kv in body.split() if "=" in kv)}
+                            sub_tokens["in"] += pair.get("in", 0)
+                            sub_tokens["out"] += pair.get("out", 0)
+                            sub_tokens["delegations"] += 1
+                        except (IndexError, ValueError):
+                            pass
+                if sub_tokens["delegations"]:
+                    tokens_record["sub_tokens"] = sub_tokens
                 record_put(run_id, status,
                            [json.loads(e.to_json()) for e in result.events],
                            tokens_record, task=req.task, mode=eff_config.mode)
@@ -480,6 +499,8 @@ def create_app(
             "steps": tokens.get("steps"), "stopped_reason": tokens.get("stopped_reason"),
             "iterations": len(timings), "attribution": attribution,
             "tokens": tokens_summary,
+            # MINI-43：子 Agent token 账目（无委派 run 如实缺席，不谎报 0）
+            "sub_tokens": tokens.get("sub_tokens"),
             "timings": timings, "timeline": timeline,
         }
 

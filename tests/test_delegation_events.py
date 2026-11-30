@@ -139,3 +139,77 @@ def test_fc_parallel_delegation_forwarded():
     assert deleg, "并行批池线程内的子事件应经上下文拷贝转发进父事件流"
     assert any("42" in e.payload for e in deleg)
     assert _DELEGATION_SINK.get() is None
+
+
+# ---------------- MINI-43：子 Agent token 真实账目（终局事件 → 记录/trace 聚合） ----------------
+
+def test_child_real_usage_forwarded_as_tokens_event():
+    """委派终局发 tokens 事件（真实 usage 口径，区别于摘要头的估算口径）——
+    子脚本显式填 LLMResponse.tokens_in/out，父事件流应出现 "[子Agent] tokens:"。"""
+    from miniagent import LLMResponse
+
+    @tool
+    def lookup(keyword: str) -> str:
+        """子 Agent 的查询工具"""
+        return "答案是 42"
+
+    sub_tool = make_subagent_tool(
+        MockLLM([LLMResponse(content=react_final("子任务答案 42").content,
+                             tokens_in=100, tokens_out=10)]),
+        tools=ToolRegistry([lookup]), budget_tokens=1200)
+    parent = Agent(MockLLM([react_step("委派", "delegate_subtask", {"subtask": "查 42"}),
+                            react_final("父完成")]),
+                   ToolRegistry([sub_tool]),
+                   AgentConfig(mode="react", tool_timeouts=delegate_tool_timeouts()))
+    result = parent.run("委派任务")
+    hit = [e for e in result.events
+           if e.type == "delegation" and "[子Agent] tokens: in=" in e.payload]
+    assert hit, "委派终局应有 tokens 账目事件"
+    assert "in=100" in hit[0].payload and "out=10" in hit[0].payload
+
+
+def test_api_run_record_and_trace_carry_sub_tokens(tmp_path):
+    """服务层聚合：GET /runs/{id} 的 sub_tokens（真实 usage 求和 + 次数），
+    GET /runs/{id}/trace 同样带出；无委派 run 如实缺席。"""
+    from fastapi.testclient import TestClient
+
+    from miniagent import LLMResponse
+    from miniagent.api import create_app
+
+    @tool
+    def lookup(keyword: str) -> str:
+        """子 Agent 的查询工具"""
+        return "答案是 42"
+
+    @tool
+    def add(a: int, b: int) -> str:
+        """两数相加"""
+        return str(a + b)
+
+    sub_tool = make_subagent_tool(
+        MockLLM([LLMResponse(content=react_final("子答案").content,
+                             tokens_in=100, tokens_out=10)]),
+        tools=ToolRegistry([lookup]), budget_tokens=1200)
+    # 共享 llm 供两次 run：委派步+final / add 步+final（MockLLM 按调用序弹出）
+    parent_script = [react_step("委派", "delegate_subtask", {"subtask": "查"}),
+                     react_final("父完成"),
+                     react_step("算", "add", {"a": 2, "b": 3}),
+                     react_final("5")]
+    app = create_app(MockLLM(parent_script), ToolRegistry([sub_tool, add]),
+                     AgentConfig(mode="react", tool_timeouts=delegate_tool_timeouts()),
+                     record_db_path=str(tmp_path / "runs.db"))
+    client = TestClient(app)
+    done = [ln for ln in client.post("/agent/run", json={"task": "委派查询"}).text.splitlines()
+            if ln.startswith("data:") and "final" in ln][-1]
+    run_id = json.loads(done[5:])["run_id"]
+
+    detail = client.get(f"/runs/{run_id}").json()
+    assert detail["sub_tokens"] == {"in": 100, "out": 10, "delegations": 1}
+    trace = client.get(f"/runs/{run_id}/trace").json()
+    assert trace["sub_tokens"] == {"in": 100, "out": 10, "delegations": 1}
+
+    # 对照：无委派的纯 add run → sub_tokens 如实缺席（不谎报 0）
+    done2 = [ln for ln in client.post("/agent/run", json={"task": "算加法 2,3"}).text.splitlines()
+             if ln.startswith("data:") and "final" in ln][-1]
+    run_id2 = json.loads(done2[5:])["run_id"]
+    assert "sub_tokens" not in client.get(f"/runs/{run_id2}").json()
