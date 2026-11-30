@@ -57,6 +57,14 @@
   破坏-修复对照 loopguard_probe.py，见 [experiments.md](experiments.md)）✅、真模型双模式
   隔离（run_real_batch --mode fc，产物/账本全后缀分离；fc 全量 = 现金项待批）✅、
   GET /runs 历史列表端点（内存 LRU + 库内排除重复，跨册时钟不排序合并）✅。
+- **第五批（2026-11-30，MINI-39~42）✅**：委派子过程可观测（delegation 事件转发，
+  "看得见但不进父窗口"；ContextVar 缝 + 裸线程 copy_context 传播修复）✅、
+  runs 记录 task/mode 列（ALTER 幂等迁移）✅、压缩保真压力桶（--summary-budgets
+  扫描，归因③窗口清账，见 compress_fidelity.md §六）✅、demo_resilience 三场景
+  （demo 数 7→8）✅。
+- **第六批（2026-11-30，MINI-43~44）✅**：子 Agent token 真实账目闭环（委派终局
+  tokens 事件 → run 记录/trace 聚合 sub_tokens，真实 usage 口径区别于摘要头估算）
+  ✅、控制台历史运行面板（GET /runs 列表 + 点击回放明细与归因）✅。
 
 ## 4. 讲述脚本（3 分钟版）
 

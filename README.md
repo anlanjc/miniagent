@@ -60,7 +60,7 @@ python -m venv .venv
 .venv/Scripts/python examples/demo_swarm.py            # 子 Agent 委派
 .venv/Scripts/python examples/demo_resilience.py       # 韧性组合子：重试/快速失败/故障切换
 .venv/Scripts/python examples/demo_mcp.py              # 跨仓闭环：接 askbi 的真实 MCP server
-.venv/Scripts/python serve.py                          # 控制台 + SSE 流式 + trace 归因面板（浏览器演示，端口 8780）
+.venv/Scripts/python serve.py                          # 控制台 + SSE 流式 + trace 归因 + 历史运行面板（浏览器演示，端口 8780）
 .venv/Scripts/python evals/run_eval.py                 # 三条件对照评测
 ```
 
@@ -267,6 +267,9 @@ query_metric（DSL→SQL→DuckDB 沙箱）→ react 循环完整跑通，权限
 - **token 步级归因**（MINI-29）：timings 记录扩至 LLM 主调用与压缩摘要两笔账
   （llm_in/llm_out/comp_in/comp_out 四键），`GET /runs/{id}/trace` 输出四键聚合
   ——哪段耗时慢与哪个 step 烧 token，同一张表看清。
+- **子 Agent token 真实账目**（MINI-43）：委派终局经 delegation 缝发真实 usage
+  事件，run 记录与 trace 聚合 `sub_tokens`（in/out/delegations）——多 Agent run
+  的总账可拆分"父烧多少、子占多少"；无委派 run 如实缺席。
 
 ## 轨迹评测 + CI 门禁（原创，2026-11-28/29）
 

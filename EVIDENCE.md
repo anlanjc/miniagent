@@ -346,3 +346,19 @@ cd miniagent
   FallbackLLM 切换三场景零网络演示（demo 数 7→8）。
 - **终态**：268→278 绿（+5 委派事件 +5 task/mode 列）；ruff 0；eval_gate exit 0
   （轨迹 15/15，forbid 收紧后复核）。
+
+## 17. 第六批：子 Agent 账目闭环 + 控制台历史面板（2026-11-30，MINI-43~44，零现金）
+
+- **MINI-43 子 Agent token 真实账目**：swarm 委派终局经 delegation 缝发 tokens
+  事件（result.tokens_in/out 真实 usage 口径——摘要头"实耗"是事件负载估算口径，
+  两笔账口径不同如实并存）；api worker 聚合 → tokens_record["sub_tokens"]
+  {in,out,delegations}，GET /runs/{id} 与 /runs/{id}/trace 带出；解析失败静默
+  跳过（账目以事件流为准，缺席不谎报 0）；无委派 run 如实缺席。
+- **MINI-44 控制台历史运行面板**：static/index.html 单文件零依赖——GET /runs
+  列表（run_id/状态着色/mode/任务/来源，note 带 FIFO 上限语义）+ 点击回放
+  （清空日志按存储事件序渲染，含 delegation 子过程事件 + renderTrace 归因）；
+  loadRun 设 runId 使回放 approval 帧可决议；escapeHtml 防注入；node --check
+  + serve 起服冒烟。
+- **终态**：278→280 绿（+2 子账目测试）；ruff 0；eval_gate exit 0（轨迹 15/15）。
+- 挂账转正说明：batch-5 计划"明确不做"中的"子 Agent token 计入父 run 记录账目"
+  在本批以事件流契约落地（不发新机制，复用 delegation 缝）。
